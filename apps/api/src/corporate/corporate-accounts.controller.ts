@@ -25,7 +25,7 @@ export class CorporateAccountsController {
   constructor(private readonly accounts: CorporateAccountsService) {}
 
   @Post()
-  @Roles('super_admin', 'branch_admin')
+  @Roles('super_admin', 'branch_admin', 'accounts_admin')
   create(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreateCorporateAccountDto,
@@ -67,7 +67,7 @@ export class CorporateAccountsController {
   }
 
   @Patch(':id')
-  @Roles('super_admin', 'branch_admin')
+  @Roles('super_admin', 'branch_admin', 'accounts_admin')
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
@@ -77,7 +77,7 @@ export class CorporateAccountsController {
   }
 
   @Post(':id/contacts')
-  @Roles('super_admin', 'branch_admin')
+  @Roles('super_admin', 'branch_admin', 'accounts_admin')
   createContact(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
@@ -106,7 +106,7 @@ export class CorporateAccountsController {
   }
 
   @Patch(':id/contacts/:contactId')
-  @Roles('super_admin', 'branch_admin')
+  @Roles('super_admin', 'branch_admin', 'accounts_admin')
   updateContact(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('contactId', ParseUUIDPipe) contactId: string,

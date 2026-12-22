@@ -174,3 +174,16 @@
   --destructive: var(--color-danger);
   --ring: var(--color-primary);
 }
+
+.fleet-map .leaflet-container {
+  z-index: 0;
+  height: 100%;
+  width: 100%;
+  background: #e5e7eb;
+  font-family: inherit;
+}
+
+.fleet-map .leaflet-container img {
+  max-width: none;
+  max-height: none;
+}

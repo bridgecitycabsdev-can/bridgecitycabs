@@ -14,6 +14,14 @@ export type PlaceValue = {
 
 export type AssignMode = 'AUTO' | 'MANUAL'
 export type FareZone = 'INSIDE_TOWN' | 'OUT_OF_TOWN'
+export type BillingMethod = 'CASH' | 'ACCOUNT'
+
+export type CorporateChoice = {
+  id: string
+  name: string
+  contactId: string | null
+  contactName: string | null
+}
 
 export type JobForm = {
   pickup: PlaceValue | null
@@ -30,6 +38,8 @@ export type JobForm = {
   fixedFare: string
   assignMode: AssignMode | null
   zone: FareZone | null
+  billing: BillingMethod
+  account: CorporateChoice | null
 }
 
 export type DispatchConfig = {
@@ -57,7 +67,7 @@ export const dispatchConfigSchema = z.object({
 export const quoteSchema = z.object({
   distanceM: z.number(),
   durationS: z.number(),
-  source: z.enum(['ROUTES', 'ESTIMATE']),
+  source: z.enum(['ROUTES', 'OSRM', 'ESTIMATE']),
   zone: z.enum(['INSIDE_TOWN', 'OUT_OF_TOWN']),
   options: z.array(
     z.object({
@@ -91,6 +101,8 @@ export function blankForm(): JobForm {
     fixedFare: '',
     assignMode: null,
     zone: null,
+    billing: 'CASH',
+    account: null,
   }
 }
 
@@ -152,6 +164,9 @@ export function validateJob(form: JobForm, config: DispatchConfig, now = DateTim
   const name = form.name.trim()
   if (name.length < 2 || name.length > 80) errors.name = 'Name must be 2 to 80 characters'
   if (form.notes.length > 500) errors.notes = 'Notes must be at most 500 characters'
+  if (form.billing === 'ACCOUNT' && !form.account) {
+    errors.account = 'Choose a corporate account'
+  }
   const fare = dollarsToCents(form.fixedFare)
   if (Number.isNaN(fare)) errors.fixedFare = 'Enter a dollar amount like 25 or 25.50'
   else if (fare != null && fare > config.fixedFareMaxCents) {
@@ -183,7 +198,9 @@ export type BookingPayload = {
   vanOnly: boolean
   ladyDriverOnly: boolean
   scheduledAt?: string
-  paymentMethod: 'CASH'
+  paymentMethod: BillingMethod
+  corporateAccountId?: string
+  corporateContactId?: string
   notes?: string
   fixedFareCents?: number
   quoteToken: string
@@ -214,7 +231,13 @@ export function bookingPayload(
     vanOnly: form.vanOnly,
     ladyDriverOnly: form.ladyOnly,
     ...(checked.scheduledAt ? { scheduledAt: checked.scheduledAt } : {}),
-    paymentMethod: 'CASH',
+    paymentMethod: form.billing,
+    ...(form.billing === 'ACCOUNT' && form.account
+      ? {
+          corporateAccountId: form.account.id,
+          ...(form.account.contactId ? { corporateContactId: form.account.contactId } : {}),
+        }
+      : {}),
     ...(notes ? { notes } : {}),
     ...(checked.fare != null ? { fixedFareCents: checked.fare } : {}),
     quoteToken: option.quoteToken,

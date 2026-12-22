@@ -46,7 +46,10 @@ export function QuoteCard({
         </p>
       ) : null}
       {quote && !option ? (
-        <p className="text-destructive text-sm">No fare for this vehicle in this zone.</p>
+        <p className="text-destructive text-sm">
+          No {quote.zone === 'OUT_OF_TOWN' ? 'out-of-town' : 'inside-town'} fare is set for this
+          vehicle. An admin can add one on the Fare rules page.
+        </p>
       ) : null}
       {quote && option ? (
         <div className="space-y-1 text-sm">
@@ -59,9 +62,14 @@ export function QuoteCard({
                 Estimated
               </span>
             ) : null}
+            {quote.source === 'OSRM' ? (
+              <span className="bg-emerald-50 text-emerald-800 rounded px-1.5 py-0.5 text-xs font-medium">
+                Driving route
+              </span>
+            ) : null}
           </p>
           <p className="text-muted-foreground">Subtotal {money.format(option.subtotalCents / 100)}</p>
-          <p className="text-muted-foreground">GST {money.format(option.taxCents / 100)}</p>
+          <p className="text-muted-foreground">Tax {money.format(option.taxCents / 100)}</p>
           <p className={quote.priceChanged ? 'bg-amber-100 rounded px-1 font-semibold' : 'font-semibold'}>
             Total {money.format(option.totalCents / 100)}
           </p>

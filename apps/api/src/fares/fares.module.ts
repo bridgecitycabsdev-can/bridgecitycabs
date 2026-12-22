@@ -16,7 +16,7 @@ import { FaresService } from './fares.service.js';
     FaresService,
     HaversineDistanceService,
     GoogleRoutesDistanceService,
-    { provide: DISTANCE_SERVICE, useClass: HaversineDistanceService },
+    { provide: DISTANCE_SERVICE, useExisting: GoogleRoutesDistanceService },
   ],
   exports: [FareRulesService, FaresService, DISTANCE_SERVICE],
 })

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { googleServerKey } from '../common/google-server-key.js';
 import {
   HaversineDistanceService,
+  osrmSnapsNearby,
   type DistanceService,
   type GeoPoint,
   type TripMeasure,
@@ -31,6 +32,9 @@ export class GoogleRoutesDistanceService implements DistanceService {
     to: GeoPoint,
     via: GeoPoint[] = [],
   ): Promise<TripMeasure> {
+    const road = await this.osrm(from, to, via);
+    if (road) return road;
+
     const key = googleServerKey(this.config, 'GOOGLE_ROUTES_API_KEY');
     if (!key) {
       this.logger.warn('GOOGLE_ROUTES_API_KEY is not set');
@@ -45,6 +49,30 @@ export class GoogleRoutesDistanceService implements DistanceService {
       const name = error instanceof Error ? error.name : 'Error';
       this.logger.warn(`Routes request failed: ${name}`);
       return this.fallback(from, to, via);
+    }
+  }
+
+  private async osrm(
+    from: GeoPoint,
+    to: GeoPoint,
+    via: GeoPoint[],
+  ): Promise<TripMeasure | null> {
+    const base = this.config.get<string>('OSRM_BASE_URL')?.trim().replace(/\/$/, '');
+    if (!base) return null;
+    const coords = [from, ...via, to].map((point) => `${point.lng},${point.lat}`).join(';');
+    try {
+      const response = await fetch(`${base}/route/v1/driving/${coords}?overview=false`, {
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        this.logger.warn(`OSRM request failed: HTTP ${response.status}`);
+        return null;
+      }
+      return readOsrm(await response.json());
+    } catch (error) {
+      const name = error instanceof Error ? error.name : 'Error';
+      this.logger.warn(`OSRM request failed: ${name}`);
+      return null;
     }
   }
 
@@ -104,6 +132,32 @@ function waypoint(point: GeoPoint) {
     location: {
       latLng: { latitude: point.lat, longitude: point.lng },
     },
+  };
+}
+
+function readOsrm(payload: unknown): TripMeasure | null {
+  if (
+    !isRecord(payload) ||
+    payload.code !== 'Ok' ||
+    !Array.isArray(payload.routes) ||
+    !osrmSnapsNearby(payload.waypoints)
+  ) {
+    return null;
+  }
+  const route = payload.routes[0];
+  if (
+    !isRecord(route) ||
+    typeof route.distance !== 'number' ||
+    typeof route.duration !== 'number' ||
+    !Number.isFinite(route.distance) ||
+    !Number.isFinite(route.duration)
+  ) {
+    return null;
+  }
+  return {
+    meters: Math.round(route.distance),
+    seconds: Math.round(route.duration),
+    source: 'OSRM',
   };
 }
 

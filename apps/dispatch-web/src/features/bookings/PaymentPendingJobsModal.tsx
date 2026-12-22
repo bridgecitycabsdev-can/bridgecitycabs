@@ -7,7 +7,8 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { useSession } from '@/app/session'
-import { jobsPageSchema } from '@/features/bookings/jobs-table'
+import { formatMoney } from '@/features/bookings/booking-detail'
+import { jobsPageSchema, oldestJob, timeAgo, type JobRow } from '@/features/bookings/jobs-table'
 import { adjustBookingFare, confirmCashPayment } from '@/features/bookings/money-actions'
 import { useOpsPanels } from '@/features/bookings/ops-panels'
 import { useBookingUi } from '@/features/bookings/selection'
@@ -18,11 +19,13 @@ export function PaymentPendingJobsModal() {
   const open = useOpsPanels((state) => state.paymentPendingOpen)
   const close = useOpsPanels((state) => state.closePaymentPending)
   const branchId = useBranchId()
+  const role = useSession((state) => state.profile?.role.name) ?? ''
+  const canConfirm = ['branch_admin', 'accounts_admin', 'super_admin'].includes(role)
+  const canAdjust = ['branch_admin', 'accounts_admin'].includes(role)
   const openJob = useBookingUi((state) => state.openJob)
   const setToast = useBookingUi((state) => state.setToast)
   const selectBooking = useDrafts((state) => state.selectBooking)
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<'queue' | 'confirm' | 'adjust' | 'roles' | 'empty'>('queue')
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const page = useQuery({
@@ -94,7 +97,7 @@ export function PaymentPendingJobsModal() {
   if (!open) return null
 
   const pendingJobs = page.data?.data ?? []
-  const count = pendingJobs.length > 0 ? pendingJobs.length : 5
+  const count = page.data?.meta.total ?? pendingJobs.length
 
   return (
     <div
@@ -131,65 +134,6 @@ export function PaymentPendingJobsModal() {
               <X className="size-4" />
             </button>
           </div>
-
-          {/* Mode Tabs */}
-          <div className="mt-3 flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('queue')}
-              className={`rounded-full px-3.5 py-1 text-xs font-bold transition cursor-pointer ${
-                activeTab === 'queue'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Active Queue ({count})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('confirm')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'confirm'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Confirm Cash Dialog (Frame 3)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('adjust')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'adjust'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Adjust Fare Dialog (Frame 2)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('roles')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'roles'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Role Variants
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('empty')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'empty'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Empty State
-            </button>
-          </div>
         </header>
 
         {/* Modal Body */}
@@ -217,7 +161,9 @@ export function PaymentPendingJobsModal() {
               <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
                 TOTAL TO COLLECT
               </div>
-              <div className="text-2xl font-bold font-mono text-[#C4161C] mt-1">$96.40 CAD</div>
+              <div className="text-2xl font-bold font-mono text-[#C4161C] mt-1">
+                {formatMoney(pendingJobs.reduce((sum, job) => sum + fareCents(job), 0))}
+              </div>
             </div>
 
             <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
@@ -225,7 +171,7 @@ export function PaymentPendingJobsModal() {
                 OLDEST TRIP
               </div>
               <div className="text-xl font-bold text-neutral-900 mt-1">
-                18 min <span className="text-xs font-mono text-neutral-400 font-normal">(BC-10479)</span>
+                {oldestJob(pendingJobs)?.trackingId ?? '—'}
               </div>
             </div>
           </div>
@@ -244,14 +190,15 @@ export function PaymentPendingJobsModal() {
                     <span className="text-neutral-400 text-xs">•</span>
                     <span className="text-xs font-bold text-neutral-900">{job.passengerName}</span>
                     <span className="text-neutral-400 text-xs">•</span>
-                    <span className="text-xs text-neutral-500">Completed recently</span>
+                    <span className="text-xs text-neutral-500">Booked {timeAgo(job.createdAt)}</span>
                   </div>
                   <div className="mt-1 font-mono text-xs font-bold text-neutral-800">
-                    $19.43 CAD Cash in Cab
+                    {fareLabel(job)} · {job.paymentMethod ?? 'CASH'}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {canAdjust ? (
                   <button
                     type="button"
                     disabled={busyId != null}
@@ -260,6 +207,8 @@ export function PaymentPendingJobsModal() {
                   >
                     Adjust fare
                   </button>
+                  ) : null}
+                  {canConfirm && (job.paymentMethod ?? 'CASH') === 'CASH' ? (
                   <button
                     type="button"
                     disabled={busyId != null}
@@ -269,8 +218,10 @@ export function PaymentPendingJobsModal() {
                     <Check className="size-3.5" />
                     <span>Confirm cash</span>
                   </button>
+                  ) : null}
                   <button
                     type="button"
+                    aria-label={`Open ${job.trackingId}`}
                     onClick={() => {
                       selectBooking(job.id)
                       openJob(job.id)
@@ -283,194 +234,37 @@ export function PaymentPendingJobsModal() {
                 </div>
               </div>
             ))}
-
-            {/* Reference default items matching Image 5 when API list is empty */}
-            {pendingJobs.length === 0 && (
-              <>
-                {/* 1. BC-10482 */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10482</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Anita Rao</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">Unit 214 • Completed 14:52 MST</span>
-                    </div>
-                    <div className="mt-1 font-mono text-xs font-bold text-neutral-800">
-                      $19.43 CAD Cash in Cab
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAdjustFare('bc-10482')}
-                      className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                    >
-                      Adjust fare
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmCash('bc-10482')}
-                      className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
-                    >
-                      <Check className="size-3.5" />
-                      <span>Confirm cash</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. BC-10479 */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/20 p-3.5 shadow-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10479</span>
-                      <span className="rounded-full bg-red-100 px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#C4161C]">
-                        18m overdue
-                      </span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Marcus Vance</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">Unit 209</span>
-                    </div>
-                    <div className="mt-1 font-mono text-xs font-bold text-neutral-800">
-                      $31.50 CAD Cash in Cab
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAdjustFare('bc-10479')}
-                      className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                    >
-                      Adjust fare
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmCash('bc-10479')}
-                      className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
-                    >
-                      <Check className="size-3.5" />
-                      <span>Confirm cash</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 3. BC-10485 */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10485</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Elena Rostova</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">Unit 104</span>
-                    </div>
-                    <div className="mt-1 font-mono text-xs font-bold text-neutral-800">
-                      $14.20 CAD Cash in Cab
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAdjustFare('bc-10485')}
-                      className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                    >
-                      Adjust fare
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmCash('bc-10485')}
-                      className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
-                    >
-                      <Check className="size-3.5" />
-                      <span>Confirm cash</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 4. BC-10488 */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10488</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Sophie Tremblay</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">Unit 112</span>
-                    </div>
-                    <div className="mt-1 font-mono text-xs font-bold text-neutral-800">
-                      $16.85 CAD Cash in Cab
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAdjustFare('bc-10488')}
-                      className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                    >
-                      Adjust fare
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmCash('bc-10488')}
-                      className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
-                    >
-                      <Check className="size-3.5" />
-                      <span>Confirm cash</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 5. BC-10491 */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10491</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Tanner Ross</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">Unit 302</span>
-                    </div>
-                    <div className="mt-1 font-mono text-xs font-bold text-neutral-800">
-                      $14.42 CAD Cash in Cab
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAdjustFare('bc-10491')}
-                      className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                    >
-                      Adjust fare
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmCash('bc-10491')}
-                      className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
-                    >
-                      <Check className="size-3.5" />
-                      <span>Confirm cash</span>
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
+            {page.isPending ? (
+              <p className="text-neutral-500 text-sm py-6 text-center">Loading trips…</p>
+            ) : null}
+            {page.isError ? (
+              <p className="text-[#C4161C] text-sm py-6 text-center">Could not load payment-pending trips.</p>
+            ) : null}
+            {pendingJobs.length === 0 && page.isSuccess ? (
+              <p className="text-neutral-500 text-sm py-6 text-center">No trips are waiting for payment.</p>
+            ) : null}
           </div>
         </div>
 
         {/* Modal Bottom Footer */}
-        <footer className="border-t border-neutral-200 bg-neutral-50 px-4 py-2.5 text-center sm:text-left text-[11px] font-mono text-neutral-500">
-          Terminal Connected: Dispatch Console 03 • Lethbridge Fleet Zone A-South • Alberta Tax License #774-882-TC
+        <footer className="border-t border-neutral-200 bg-neutral-50 px-4 py-2.5 text-center sm:text-left text-[11px] text-neutral-500">
+          {canConfirm
+            ? 'Confirm cash only after the driver hands it in.'
+            : 'A branch or accounts admin confirms cash and adjusts fares. Open a trip to see its details.'}
         </footer>
       </div>
     </div>
   )
+}
+
+function fareCents(job: JobRow) {
+  if (job.finalFareCents != null) return job.finalFareCents
+  return (job.quotedFareCents ?? 0) + (job.quotedTaxCents ?? 0)
+}
+
+function fareLabel(job: JobRow) {
+  const cents = fareCents(job)
+  return cents > 0 ? formatMoney(cents) : 'Fare pending'
 }
 
 function useBranchId() {

@@ -16,11 +16,11 @@ import type { CreateCorporateContactDto } from './dto/create-corporate-contact.d
 import type { UpdateCorporateAccountDto } from './dto/update-corporate-account.dto.js';
 import type { UpdateCorporateContactDto } from './dto/update-corporate-contact.dto.js';
 
-const WRITE_ROLES = ['super_admin', 'branch_admin'] as const;
+const WRITE_ROLES = ['super_admin', 'branch_admin', 'accounts_admin'] as const;
 
 const accountInclude = {
   group: { select: { id: true, name: true, active: true } },
-  _count: { select: { contacts: true, bookings: true } },
+  _count: { select: { contacts: { where: { active: true } }, bookings: true } },
 } as const;
 
 @Injectable()

@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import type { TripMeasure } from './distance.service.js';
 import { FaresService } from './fares.service.js';
 import { stopsHash, verifyQuote } from './quote-token.js';
 
@@ -27,11 +28,13 @@ function harness(branch?: {
   centerLat: number | null;
   centerLng: number | null;
 }) {
-  const routed = vi.fn(async () => ({
-    meters: 8100,
-    seconds: 1020,
-    source: 'ROUTES' as const,
-  }));
+  const routed = vi.fn(
+    async (): Promise<TripMeasure> => ({
+      meters: 8100,
+      seconds: 1020,
+      source: 'ROUTES',
+    }),
+  );
   const straight = vi.fn();
   const prisma = {
     branch: {

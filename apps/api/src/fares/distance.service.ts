@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 export type GeoPoint = { lat: number; lng: number };
 
-export type DistanceSource = 'ROUTES' | 'ESTIMATE';
+export type DistanceSource = 'ROUTES' | 'OSRM' | 'ESTIMATE';
 
 export type TripMeasure = {
   meters: number;
@@ -19,6 +19,20 @@ export interface DistanceService {
 }
 
 export const DISTANCE_SERVICE = Symbol('DistanceService');
+
+/** OSRM snaps every stop to the nearest road it knows, even one in another province. */
+export const MAX_OSRM_SNAP_METERS = 1_000;
+
+export function osrmSnapsNearby(waypoints: unknown): boolean {
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return false;
+  return waypoints.every(
+    (point) =>
+      typeof point === 'object' &&
+      point !== null &&
+      typeof (point as { distance?: unknown }).distance === 'number' &&
+      (point as { distance: number }).distance <= MAX_OSRM_SNAP_METERS,
+  );
+}
 
 const EARTH_RADIUS_M = 6_371_000;
 const ROAD_FACTOR = 1.3;

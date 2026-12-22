@@ -9,5 +9,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],
+    // Redis specs write throwaway keys; keep them off the shared server in .env.
+    env: { REDIS_URL: process.env.TEST_REDIS_URL ?? 'redis://localhost:6379' },
   },
 });

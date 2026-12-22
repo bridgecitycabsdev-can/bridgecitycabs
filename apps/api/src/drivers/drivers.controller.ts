@@ -58,6 +58,7 @@ export class DriversController {
   }
 
   @Post()
+  @Roles('super_admin', 'branch_admin', 'hr_admin')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateDriverDto) {
     return this.drivers.create(dto, user);
   }
@@ -81,6 +82,7 @@ export class DriversController {
   }
 
   @Patch(':id')
+  @Roles('super_admin', 'branch_admin', 'hr_admin')
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
@@ -113,6 +115,7 @@ export class DriversController {
 
   @Post(':id/suspend')
   @HttpCode(HttpStatus.OK)
+  @Roles('super_admin', 'branch_admin', 'hr_admin')
   @Audited('driver', 'suspended')
   suspend(
     @Param('id', ParseUUIDPipe) id: string,

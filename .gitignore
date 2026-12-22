@@ -15,3 +15,8 @@ loadtest/passenger-tokens.json
 **/firebase-adminsdk*.json
 **/service-account*.json
 *-firebase-adminsdk-*.json
+
+# Local OSRM graph built from the Alberta extract. Large, regenerated, not source.
+*.osm.pbf
+*.osrm
+*.osrm.*

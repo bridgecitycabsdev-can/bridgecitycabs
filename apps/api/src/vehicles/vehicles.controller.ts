@@ -25,6 +25,7 @@ export class VehiclesController {
   constructor(private readonly vehicles: VehiclesService) {}
 
   @Post()
+  @Roles('super_admin', 'branch_admin')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateVehicleDto) {
     return this.vehicles.create(dto, user);
   }
@@ -43,6 +44,7 @@ export class VehiclesController {
   }
 
   @Patch(':id')
+  @Roles('super_admin', 'branch_admin')
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
@@ -53,6 +55,7 @@ export class VehiclesController {
 
   @Post(':id/deactivate')
   @HttpCode(HttpStatus.OK)
+  @Roles('super_admin', 'branch_admin')
   deactivate(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,

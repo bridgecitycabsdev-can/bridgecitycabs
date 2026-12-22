@@ -38,6 +38,23 @@ export async function adjustBookingFare(
   return response.ok
 }
 
+/** Card refund (accounts admin / super admin). The key makes a retried click safe. */
+export async function refundBooking(
+  bookingId: string,
+  body: { amountCents: number; reason: string },
+  idempotencyKey: string,
+) {
+  const headers = authHeaders()
+  headers.set('Idempotency-Key', idempotencyKey)
+  const response = await fetch(`${env.apiOrigin}/api/v1/bookings/${bookingId}/refund`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify(body),
+  })
+  return response.ok
+}
+
 export function paymentStatusLabel(status: string | undefined) {
   switch (status) {
     case 'PAID':

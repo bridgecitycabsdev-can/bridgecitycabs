@@ -89,7 +89,7 @@ export function DriverTable() {
                     </span>
                   </td>
                   <td className="px-3 py-2 text-neutral-600 hidden md:table-cell">
-                    {isBusy ? 'Oldman West Corridor → Downtown' : 'Park Place Mall North Bank'}
+                    {isBusy ? 'On a job' : isFree ? 'Waiting for a job' : driver.status.replaceAll('_', ' ')}
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-neutral-500 text-[11px]">
                     {formatLastSeen(driver.ts)}

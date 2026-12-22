@@ -1,8 +1,12 @@
-import { useQuery } from '@tanstack/react-query'
-import { Bell, Car, ChevronDown, Headphones, Sliders } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useSession } from '@/app/session'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bell, Car, ChevronDown, Headphones, Menu } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { z } from 'zod'
+import { getAccessToken, useSession } from '@/app/session'
+import { env } from '@/lib/env'
 import { UserMenu } from '@/features/auth/user-menu'
+import { openScreenMenu } from '@/features/nav/screen-menu'
 import { BookingLists } from '@/features/bookings/booking-lists'
 import { BranchClock } from '@/features/bookings/BranchClock'
 import { ClosedJobsModal } from '@/features/bookings/ClosedJobsModal'
@@ -42,7 +46,11 @@ function ConsoleLayout() {
   const toast = useBookingUi((state) => state.toast)
   const setToast = useBookingUi((state) => state.setToast)
   const branchId = useBranchId()
-  const [activeTab, setActiveTab] = useState<'dispatch' | 'fleets' | 'reports' | 'config'>('dispatch')
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const fleetRef = useRef<HTMLDivElement>(null)
+  const [showConfig, setShowConfig] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
 
   const config = useQuery({
     queryKey: ['dispatch-config', branchId],
@@ -56,6 +64,17 @@ function ConsoleLayout() {
     },
   })
   const timezone = config.data?.timezone ?? 'America/Edmonton'
+  const supportCount = useQuery({
+    queryKey: ['support-pending', branchId],
+    enabled: Boolean(branchId),
+    refetchInterval: 30_000,
+    queryFn: () => staffGet(branchId ? `/support/tickets/pending-count?branchId=${branchId}` : '/support/tickets/pending-count', countSchema),
+  })
+  const notes = useQuery({
+    queryKey: ['staff-notifications'],
+    enabled: notesOpen,
+    queryFn: () => staffGet('/notifications?page=1&pageSize=8', notesSchema),
+  })
 
   useEffect(() => {
     if (!toast) return
@@ -66,32 +85,36 @@ function ConsoleLayout() {
   const branchTitle = profile?.branch?.name ?? 'Lethbridge Branch (YQL)'
 
   return (
-    <div className="flex h-screen flex-col bg-[#F3F4F6] text-neutral-900 font-sans antialiased overflow-hidden">
+    <div className="relative flex h-full flex-col bg-[#F3F4F6] text-neutral-900 font-sans antialiased overflow-hidden">
       {/* Top Application Header Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-neutral-200/90 bg-white px-3 sm:px-4 shadow-xs z-20">
-        {/* Left branding & branch */}
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-[#C4161C] text-white shadow-xs">
-              <Car className="size-5" />
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200/90 bg-white px-3 py-2 sm:px-4 shadow-xs z-20">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            aria-label="Open menu"
+            onClick={() => openScreenMenu()}
+            className="inline-flex size-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-800 shadow-xs"
+          >
+            <Menu className="size-4" />
+          </button>
+          <div className="flex size-9 items-center justify-center rounded-xl bg-[#C4161C] text-white shadow-xs">
+            <Car className="size-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 leading-none">
+              <span className="text-sm font-bold tracking-tight text-neutral-900">BridgeCabs Dispatch</span>
+              <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-neutral-600">
+                OPS v4.8
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-1.5 leading-none">
-                <span className="text-sm font-bold tracking-tight text-neutral-900">BridgeCabs Dispatch</span>
-                <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-neutral-600">
-                  OPS v4.8
-                </span>
-              </div>
-              <div className="text-[10px] text-neutral-500 font-medium mt-0.5 truncate hidden sm:block">
-                Lethbridge Regional Urban Network
-              </div>
+            <div className="mt-0.5 hidden truncate text-[10px] font-medium text-neutral-500 sm:block">
+              Lethbridge Regional Urban Network
             </div>
           </div>
+        </div>
 
-          <div className="h-5 w-px bg-neutral-200 hidden md:block" />
-
-          {/* Branch Pill */}
-          <div className="hidden lg:flex items-center gap-1.5 rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs font-semibold text-neutral-800">
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+          <div className="flex max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs font-semibold text-neutral-800">
             <span className="size-2 rounded-full bg-[#C4161C]" />
             {profile?.role.name === 'super_admin' ? (
               <BranchSelect />
@@ -100,135 +123,103 @@ function ConsoleLayout() {
             )}
             <ChevronDown className="size-3 text-neutral-400" />
           </div>
-
-          {/* Support Ticket Badge Pill */}
-          <div className="hidden md:flex items-center gap-1.5 rounded-full border border-red-200/80 bg-red-50/60 px-2.5 py-1 text-xs font-semibold text-[#C4161C]">
+          <button
+            type="button"
+            onClick={() => navigate('/support')}
+            className="inline-flex items-center gap-1.5 rounded-full border border-red-200/80 bg-red-50/60 px-2.5 py-1 text-xs font-semibold text-[#C4161C]"
+          >
             <Headphones className="size-3" />
             <span>Support</span>
-            <span className="rounded-full bg-[#C4161C] text-white text-[10px] size-4 flex items-center justify-center font-bold">
-              7
-            </span>
-          </div>
-
-          {/* Clock Pill */}
-          <div className="hidden xl:flex items-center rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1">
+            {(supportCount.data?.count ?? 0) > 0 ? (
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#C4161C] px-1 text-[10px] font-bold text-white">
+                {supportCount.data!.count > 99 ? '99+' : supportCount.data!.count}
+              </span>
+            ) : null}
+          </button>
+          <div className="hidden items-center rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 xl:flex">
             <BranchClock timezone={timezone} />
           </div>
-
-          {/* Status Live Pill */}
           <div
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800"
+            className="hidden items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 sm:inline-flex"
             data-health={conn}
           >
             <span className="size-2 rounded-full" style={{ background: CONN_DOT[conn] }} />
             <span>{FLEET_CONN_LABEL[conn]}</span>
           </div>
-
-          {/* Primary Node Ping Pill */}
-          <div className="hidden 2xl:flex items-center rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-mono text-neutral-600">
-            Primary Node • Ping 18ms
-          </div>
-        </div>
-
-        {/* Center Navigation Tabs */}
-        <nav className="flex items-center gap-1 bg-neutral-100/90 p-1 rounded-full border border-neutral-200/80">
           <button
             type="button"
-            onClick={() => setActiveTab('dispatch')}
-            className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'dispatch'
-                ? 'bg-[#C4161C] text-white shadow-xs'
-                : 'text-neutral-600 hover:text-neutral-900'
+            onClick={() => setShowConfig((open) => !open)}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              showConfig ? 'bg-neutral-900 text-white' : 'border border-neutral-200 text-neutral-600'
             }`}
           >
-            <span className={`size-1.5 rounded-full ${activeTab === 'dispatch' ? 'bg-white' : 'bg-[#C4161C]'}`} />
-            <span>Dispatch</span>
+            Rules
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('fleets')}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'fleets'
-                ? 'bg-[#C4161C] text-white shadow-xs'
-                : 'text-neutral-600 hover:text-neutral-900'
-            }`}
-          >
-            Fleets
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('reports')}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'reports'
-                ? 'bg-[#C4161C] text-white shadow-xs'
-                : 'text-neutral-600 hover:text-neutral-900'
-            }`}
-          >
-            Reports
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('config')}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'config'
-                ? 'bg-[#C4161C] text-white shadow-xs'
-                : 'text-neutral-600 hover:text-neutral-900'
-            }`}
-          >
-            Config
-          </button>
-        </nav>
-
-        {/* Right Notification & Profile */}
-        <div className="flex items-center gap-2.5">
           <button
             type="button"
             aria-label="Notifications"
-            className="relative flex size-8 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 hover:text-neutral-900 shadow-xs cursor-pointer"
+            aria-expanded={notesOpen}
+            onClick={() => setNotesOpen((open) => !open)}
+            className="relative flex size-8 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 shadow-xs hover:text-neutral-900"
           >
             <Bell className="size-4" />
-            <span className="absolute -top-1 -right-1 flex size-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#C4161C] opacity-75" />
-              <span className="relative inline-flex size-2.5 rounded-full bg-[#C4161C]" />
-            </span>
           </button>
           <UserMenu />
         </div>
       </header>
 
-      {/* Console State Simulator Bar */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-neutral-200/90 bg-[#F9FAFB] px-4 text-xs z-10">
-        <div className="flex items-center gap-2 overflow-x-auto py-1">
-          <Sliders className="size-3 text-neutral-500 shrink-0" />
-          <span className="font-bold text-[10px] tracking-wider text-neutral-500 uppercase whitespace-nowrap">
-            CONSOLE STATE SIMULATOR:
-          </span>
-          <button
-            type="button"
-            className="rounded-full bg-white border border-neutral-200 hover:border-neutral-300 px-2.5 py-0.5 text-[11px] font-medium text-neutral-700 shadow-2xs whitespace-nowrap cursor-pointer"
-          >
-            Frame 1: SOS Strip & Alert States
-          </button>
-          <button
-            type="button"
-            className="rounded-full bg-white border border-neutral-200 hover:border-neutral-300 px-2.5 py-0.5 text-[11px] font-medium text-neutral-700 shadow-2xs whitespace-nowrap cursor-pointer"
-          >
-            Frame 2: Header Support & Nav
-          </button>
-          <button
-            type="button"
-            className="rounded-full bg-white border border-neutral-200 hover:border-neutral-300 px-2.5 py-0.5 text-[11px] font-medium text-neutral-700 shadow-2xs whitespace-nowrap cursor-pointer"
-          >
-            Frame 3: Driver Side Panel
-          </button>
+      {notesOpen ? (
+        <div className="absolute right-3 top-16 z-40 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-neutral-200 bg-white p-3 shadow-xl">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-semibold">Notifications</p>
+            <button
+              type="button"
+              className="text-xs font-semibold text-[#C4161C]"
+              onClick={() => {
+                void staffPost('/notifications/read-all').then(() => {
+                  void queryClient.invalidateQueries({ queryKey: ['staff-notifications'] })
+                })
+              }}
+            >
+              Mark all read
+            </button>
+          </div>
+          {notes.isPending ? <p className="text-xs text-neutral-500">Loading…</p> : null}
+          {notes.isError ? <p className="text-xs text-red-600">Could not load notifications.</p> : null}
+          <ul className="max-h-80 space-y-2 overflow-auto">
+            {(notes.data?.data ?? []).map((note) => (
+              <li key={note.id} className="rounded-lg border border-neutral-100 px-2 py-1.5">
+                <p className="text-xs font-semibold">{note.title}</p>
+                <p className="text-xs text-neutral-500">{note.body}</p>
+              </li>
+            ))}
+            {notes.data && notes.data.data.length === 0 ? (
+              <li className="text-xs text-neutral-500">No notifications.</li>
+            ) : null}
+          </ul>
         </div>
-        <div className="font-mono text-[11px] text-neutral-500 hidden sm:block whitespace-nowrap pl-2">
-          Lethbridge CAD Sync • 24ms
-        </div>
-      </div>
+      ) : null}
 
-      {/* Main 3-Column Operational Board */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[23rem_minmax(0,1fr)_26rem] divide-y lg:divide-y-0 lg:divide-x divide-neutral-200">
+      {showConfig ? (
+        <section className="min-h-0 flex-1 overflow-auto bg-white p-4 sm:p-6">
+          <h2 className="text-base font-bold">Dispatch rules</h2>
+          <p className="mt-1 text-sm text-neutral-500">Loaded for this branch. Changes are made in the API, not on this board.</p>
+          {config.isPending ? <p className="mt-4 text-sm text-neutral-500">Loading rules…</p> : null}
+          {config.isError ? <p className="mt-4 text-sm text-red-600">Could not load dispatch rules.</p> : null}
+          {config.data ? (
+            <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+              <ConfigCell label="Timezone" value={config.data.timezone} />
+              <ConfigCell label="Offer timeout" value={`${config.data.offerTimeoutSeconds}s`} />
+              <ConfigCell label="Schedule lead" value={`${config.data.scheduleMinLeadMinutes} min`} />
+              <ConfigCell label="Schedule window" value={`${config.data.scheduleMaxDays} days`} />
+              <ConfigCell label="Fixed fare cap" value={`$${(config.data.fixedFareMaxCents / 100).toFixed(2)}`} />
+              <ConfigCell label="Auto dispatch" value={config.data.autoDispatchDefault ? 'On' : 'Off'} />
+              <ConfigCell label="Payment pending" value={String(config.data.paymentPendingAlertCount)} />
+            </dl>
+          ) : null}
+        </section>
+      ) : (
+      <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 overflow-auto lg:auto-rows-auto lg:grid-cols-[minmax(18rem,23rem)_minmax(0,1fr)_minmax(16rem,26rem)] lg:overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-neutral-200">
         {/* Left Column: New Dispatch Job Panel */}
         <aside className="flex min-h-0 flex-col bg-white overflow-hidden">
           <NewJobPanel />
@@ -237,7 +228,7 @@ function ConsoleLayout() {
         {/* Center Column: Live Map & Driver Telemetry */}
         <section className="flex min-h-0 flex-col bg-white overflow-hidden">
           {/* Top: Fleet Map */}
-          <div className="relative min-h-80 flex-1 bg-slate-50">
+          <div className="relative min-h-[28rem] flex-1 bg-slate-50">
             <FleetMap />
             {/* Status chips overlay on top of map */}
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 p-3">
@@ -248,7 +239,7 @@ function ConsoleLayout() {
           </div>
 
           {/* Bottom: Live Driver Telemetry Table */}
-          <div className="flex h-56 shrink-0 flex-col border-t border-neutral-200 bg-white">
+          <div ref={fleetRef} className="flex h-56 shrink-0 flex-col border-t border-neutral-200 bg-white lg:h-52">
             {fleet.isError ? (
               <p className="text-destructive px-3 py-2 text-xs">Could not load the fleet.</p>
             ) : null}
@@ -263,6 +254,7 @@ function ConsoleLayout() {
           <BookingLists />
         </aside>
       </div>
+      )}
 
       {/* Operational Modals */}
       <JobDetailsModal />
@@ -280,6 +272,44 @@ function ConsoleLayout() {
           <span>{toast}</span>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+const countSchema = z.object({ count: z.number() })
+const notesSchema = z.object({
+  data: z.array(z.object({ id: z.string(), title: z.string(), body: z.string() })),
+})
+
+function staffHeaders() {
+  const token = getAccessToken()
+  const headers = new Headers({ Accept: 'application/json', 'X-Client': 'web' })
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  return headers
+}
+
+async function staffGet<T>(path: string, schema: z.ZodType<T>) {
+  const response = await fetch(`${env.apiOrigin}/api/v1${path}`, {
+    credentials: 'include',
+    headers: staffHeaders(),
+  })
+  if (!response.ok) throw new Error('Request failed')
+  return schema.parse(await response.json())
+}
+
+async function staffPost(path: string) {
+  await fetch(`${env.apiOrigin}/api/v1${path}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: staffHeaders(),
+  })
+}
+
+function ConfigCell({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-neutral-200 px-3 py-2">
+      <dt className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">{label}</dt>
+      <dd className="mt-1 text-sm font-semibold">{value}</dd>
     </div>
   )
 }

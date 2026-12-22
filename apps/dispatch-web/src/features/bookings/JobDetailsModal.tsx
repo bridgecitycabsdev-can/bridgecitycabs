@@ -1,13 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Copy,
-  FileText,
-  Navigation,
-  Plus,
-  Star,
-  User,
-  X,
-} from 'lucide-react'
+import { Copy, FileText, Navigation, Plus, User, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useSession } from '@/app/session'
 import { AssignPanel } from '@/features/bookings/AssignPanel'
@@ -29,6 +21,7 @@ import {
   adjustBookingFare,
   confirmCashPayment,
   paymentStatusLabel,
+  refundBooking,
 } from '@/features/bookings/money-actions'
 import { SearchPanel } from '@/features/bookings/SearchPanel'
 import { useBookingUi } from '@/features/bookings/selection'
@@ -36,6 +29,10 @@ import { useBookingDetail } from '@/features/bookings/use-booking-detail'
 import { dispatchConfigSchema } from '@/features/dispatch/drafts/schema'
 import { useDrafts } from '@/features/dispatch/drafts/store'
 import { api, jsonBody } from '@/lib/api'
+
+const CASH_ROLES: readonly string[] = ['branch_admin', 'accounts_admin', 'super_admin']
+const ADJUST_ROLES: readonly string[] = ['branch_admin', 'accounts_admin']
+const REFUND_ROLES: readonly string[] = ['accounts_admin', 'super_admin']
 
 export function JobDetailsModal() {
   const open = useBookingUi((state) => state.modalOpen)
@@ -82,21 +79,13 @@ export function JobDetailsModal() {
                 <h1 className="text-base font-bold tracking-tight text-neutral-900">
                   Job Management & Dispatch Control
                 </h1>
-                <span className="flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                  <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Live Grid Feed</span>
-                </span>
               </div>
               <p className="text-[11px] text-neutral-500 mt-0.5 font-medium">
-                Lethbridge Central Sector (YQL) • Telemetry sync: 14:34:22 MST
+                Times shown in {timezone}
               </p>
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="hidden sm:flex items-center gap-2 text-xs font-medium text-neutral-600 bg-white px-2.5 py-1 rounded-full border border-neutral-200 shadow-2xs">
-                <span>Manual dispatch override enabled</span>
-                <input type="checkbox" defaultChecked className="accent-emerald-600 size-3.5" />
-              </label>
               <button
                 type="button"
                 onClick={closeModal}
@@ -133,7 +122,7 @@ export function JobDetailsModal() {
                   : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
               }`}
             >
-              Candidate Drivers Live 5
+              Candidate Drivers
             </button>
             <button
               type="button"
@@ -183,7 +172,9 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
   const [cancelReason, setCancelReason] = useState<string>(CANCEL_REASONS[0].id)
   const [copied, setCopied] = useState(false)
   const [refundOpen, setRefundOpen] = useState(false)
-  const [refundReason, setRefundReason] = useState('Duplicate booking charged twice at curb terminal / passenger cancellation request')
+  const [refundReason, setRefundReason] = useState('')
+  const [refundAmount, setRefundAmount] = useState('')
+  const [refundKey, setRefundKey] = useState('')
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -216,8 +207,29 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
   const booking = detail.data
   const pickup = pickupStop(booking.stops)
   const dropoff = dropoffStop(booking.stops)
+  const vias = booking.stops
+    .filter((stop) => stop.type === 'STOP')
+    .sort((left, right) => left.sequence - right.sequence)
   const offer = liveOffer ?? null
   const left = offer ? secondsLeft(offer.expiresAt, now) : 0
+  const subtotalCents = booking.finalSubtotalCents ?? booking.quotedFareCents
+  const taxCents = booking.finalTaxCents ?? booking.quotedTaxCents
+  const totalCents = booking.finalFareCents ?? subtotalCents + taxCents
+  const pendingPayment = booking.status === 'PAYMENT_PENDING'
+  const canConfirmCash =
+    pendingPayment &&
+    booking.paymentMethod === 'CASH' &&
+    CASH_ROLES.includes(role ?? '')
+  const canAdjust = pendingPayment && ADJUST_ROLES.includes(role ?? '')
+  const canRefund =
+    booking.paymentMethod === 'CARD' &&
+    (booking.paymentStatus === 'PAID' || booking.paymentStatus === 'PARTIALLY_REFUNDED') &&
+    REFUND_ROLES.includes(role ?? '')
+  const paymentHint = pendingPayment
+    ? 'Waiting for payment. A branch or accounts admin confirms cash and adjusts the fare.'
+    : booking.paymentStatus === 'PAID'
+      ? 'Payment is complete.'
+      : 'Payment is collected after the trip is completed.'
 
   async function copyTracking() {
     try {
@@ -265,12 +277,16 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
             <span>•</span>
             <span>Mode: {booking.assignMode}</span>
             <span>•</span>
-            <span>Vehicle: {booking.vehicleType?.name || 'Sedan'}</span>
+            <span>Vehicle: {booking.vehicleType?.name ?? '—'}</span>
             <span>•</span>
-            <span>Class: Standard</span>
+            <span>{booking.zone === 'OUT_OF_TOWN' ? 'Out of town' : 'Inside town'}</span>
           </div>
         </div>
-        <div className="font-mono text-[11px] text-neutral-400">GPS Unit Ping: 2s ago</div>
+        {booking.scheduledAt ? (
+          <div className="font-mono text-[11px] text-neutral-500">
+            Pre-booked for {formatBranchTime(booking.scheduledAt, timezone)}
+          </div>
+        ) : null}
       </div>
 
       {/* 2. Action Buttons Bar */}
@@ -283,7 +299,7 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
           >
             <Plus className="size-3.5" />
-            <span>Reassign Driver</span>
+            <span>{booking.driver ? 'Reassign driver' : 'Assign driver'}</span>
           </button>
         ) : null}
 
@@ -401,10 +417,10 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
             <div className="flex items-center justify-between text-xs pb-1 border-b border-neutral-100">
               <span className="flex items-center gap-1.5 font-bold text-neutral-800">
                 <Navigation className="size-3.5 text-[#C4161C]" />
-                <span>Turn-by-turn sync active (Camry U-214)</span>
+                <span>Route</span>
               </span>
               <span className="font-mono text-[11px] text-neutral-500">
-                {formatDistance(booking.distanceMeters || 8400)} • {formatDuration(booking.durationSeconds || 840)}
+                {formatDistance(booking.distanceMeters)} • {formatDuration(booking.durationSeconds)}
               </span>
             </div>
 
@@ -413,64 +429,48 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
                 <span className="mt-0.5 size-2 rounded-full bg-emerald-500 shrink-0" />
                 <div>
                   <div className="text-[10px] uppercase font-bold text-neutral-400">PICKUP</div>
-                  <div className="font-semibold text-neutral-900">{pickup?.address || 'Lethbridge Station, 4 Ave S'}</div>
+                  <div className="font-semibold text-neutral-900">{pickup?.address ?? '—'}</div>
                 </div>
               </div>
 
-              <div className="flex items-start gap-2">
-                <span className="mt-0.5 size-2 rounded-full bg-neutral-300 shrink-0" />
-                <div>
-                  <div className="text-[10px] uppercase font-bold text-neutral-400">VIA CORRIDOR</div>
-                  <div className="text-neutral-700">Scenic Dr S → Crowsnest Trail Hwy 3</div>
+              {vias.map((stop) => (
+                <div key={stop.sequence} className="flex items-start gap-2">
+                  <span className="mt-0.5 size-2 rounded-full bg-blue-500 shrink-0" />
+                  <div>
+                    <div className="text-[10px] uppercase font-bold text-neutral-400">VIA</div>
+                    <div className="text-neutral-700">{stop.address}</div>
+                  </div>
                 </div>
-              </div>
+              ))}
 
               <div className="flex items-start gap-2">
                 <span className="mt-0.5 size-2 rounded-xs bg-[#C4161C] shrink-0" />
                 <div>
                   <div className="text-[10px] uppercase font-bold text-neutral-400">DROPOFF</div>
-                  <div className="font-semibold text-neutral-900">{dropoff?.address || 'Lethbridge Airport (YQL)'}</div>
+                  <div className="font-semibold text-neutral-900">{dropoff?.address ?? '—'}</div>
                 </div>
               </div>
             </div>
           </div>
 
           {/* Driver Dossier */}
-          <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between">
+          <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
+            {booking.driverName ? (
               <div className="flex items-center gap-2.5">
                 <div className="flex size-9 items-center justify-center rounded-full bg-red-100 text-[#C4161C] font-bold text-xs">
-                  HS
+                  {initials(booking.driverName)}
                 </div>
                 <div>
-                  <div className="flex items-center gap-1 font-bold text-xs text-neutral-900">
-                    <span>{booking.driverName || 'Harpreet Singh'}</span>
-                    <span className="flex items-center text-amber-500 text-[10px]">
-                      <Star className="size-2.5 fill-amber-400" /> 4.96
-                    </span>
-                  </div>
+                  <div className="font-bold text-xs text-neutral-900">{booking.driverName}</div>
                   <div className="text-[10px] text-neutral-500">
-                    Unit {booking.driverUnit || 'U-214'} • Medallion #4409 • 2023 Camry Hybrid
+                    {booking.driverUnit ? `Unit ${booking.driverUnit}` : 'No unit'}
+                    {booking.vehicle?.plateNumber ? ` • Plate ${booking.vehicle.plateNumber}` : ''}
                   </div>
                 </div>
               </div>
-              <span className="font-mono text-[10px] text-neutral-400">In Cab Mobile #2</span>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1 border-t border-neutral-100">
-              <button
-                type="button"
-                className="flex-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 py-1.5 text-center text-xs font-semibold text-neutral-700 cursor-pointer"
-              >
-                Call In-Cab Radio
-              </button>
-              <button
-                type="button"
-                className="flex-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 py-1.5 text-center text-xs font-semibold text-neutral-700 cursor-pointer"
-              >
-                Send MDT Ping
-              </button>
-            </div>
+            ) : (
+              <p className="text-xs text-neutral-500">No driver assigned yet.</p>
+            )}
           </div>
 
           {/* Passenger Dossier */}
@@ -488,18 +488,12 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
             </div>
 
             <div className="flex items-center gap-2 pt-1 border-t border-neutral-100">
-              <button
-                type="button"
-                className="flex-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 py-1.5 text-center text-xs font-semibold text-neutral-700 cursor-pointer"
+              <a
+                href={`tel:${booking.passengerPhone}`}
+                className="flex-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 py-1.5 text-center text-xs font-semibold text-neutral-700"
               >
                 Call {booking.passengerName.split(' ')[0]}
-              </button>
-              <button
-                type="button"
-                className="flex-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 py-1.5 text-center text-xs font-semibold text-neutral-700 cursor-pointer"
-              >
-                Send SMS ETA
-              </button>
+              </a>
             </div>
           </div>
         </div>
@@ -514,13 +508,19 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
 
             <div className="space-y-1.5 text-xs text-neutral-600">
               <div className="flex justify-between">
-                <span>Quoted Subtotal:</span>
-                <span className="font-mono font-medium">{formatMoney(booking.quotedFareCents || 1850)} CAD</span>
+                <span>{booking.finalSubtotalCents != null ? 'Final subtotal:' : 'Quoted subtotal:'}</span>
+                <span className="font-mono font-medium">{formatMoney(subtotalCents)} CAD</span>
               </div>
               <div className="flex justify-between">
-                <span>GST (5% Alberta):</span>
-                <span className="font-mono font-medium">{formatMoney(booking.quotedTaxCents || 93)} CAD</span>
+                <span>Tax:</span>
+                <span className="font-mono font-medium">{formatMoney(taxCents)} CAD</span>
               </div>
+              {booking.fixedFareCents != null ? (
+                <div className="flex justify-between">
+                  <span>Fixed fare (dispatcher):</span>
+                  <span className="font-mono font-medium">{formatMoney(booking.fixedFareCents)} CAD</span>
+                </div>
+              ) : null}
             </div>
 
             {/* Total Collectible Box */}
@@ -528,18 +528,19 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
               <div className="text-xs font-semibold uppercase tracking-wide opacity-90">
                 Total Collectible
               </div>
-              <div className="text-xl font-bold font-mono">
-                {formatMoney(booking.finalFareCents || booking.quotedFareCents + booking.quotedTaxCents || 1943)} CAD
-              </div>
+              <div className="text-xl font-bold font-mono">{formatMoney(totalCents)} CAD</div>
             </div>
 
             <div className="flex items-center justify-between text-xs">
               <span className="text-neutral-500">
-                Payment Status: <strong className="text-neutral-800">{paymentStatusLabel(booking.paymentStatus)}</strong>
+                Payment: <strong className="text-neutral-800">{booking.paymentMethod}</strong> ·{' '}
+                <strong className="text-neutral-800">{paymentStatusLabel(booking.paymentStatus)}</strong>
               </span>
             </div>
 
+            {canConfirmCash || canAdjust || canRefund ? (
             <div className="flex items-center gap-2 pt-1">
+              {canConfirmCash ? (
               <button
                 type="button"
                 disabled={busy != null}
@@ -556,8 +557,10 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
                 }
                 className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 py-2 text-center text-xs font-bold text-white shadow-xs cursor-pointer"
               >
-                {busy === 'cash' ? 'Confirming…' : 'Confirm cash ($19.43)'}
+                {busy === 'cash' ? 'Confirming…' : `Confirm cash (${formatMoney(totalCents)})`}
               </button>
+              ) : null}
+              {canAdjust ? (
               <button
                 type="button"
                 disabled={busy != null}
@@ -595,14 +598,25 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
               >
                 {busy === 'adjust' ? 'Adjusting…' : 'Adjust fare'}
               </button>
+              ) : null}
+              {canRefund ? (
               <button
                 type="button"
-                onClick={() => setRefundOpen(true)}
+                onClick={() => {
+                  setRefundAmount((totalCents / 100).toFixed(2))
+                  setRefundReason('')
+                  setRefundKey(crypto.randomUUID())
+                  setRefundOpen(true)
+                }}
                 className="rounded-lg bg-red-100 hover:bg-red-200 border border-red-200/80 px-3 py-2 text-center text-xs font-bold text-[#C4161C] shadow-xs cursor-pointer"
               >
                 Refund
               </button>
+              ) : null}
             </div>
+            ) : (
+              <p className="text-[11px] text-neutral-500">{paymentHint}</p>
+            )}
           </div>
 
           {/* Refund Payment Dialog Modal */}
@@ -611,13 +625,14 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
               <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl border border-neutral-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
                 <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
                   <div>
-                    <h3 className="font-bold text-sm text-neutral-900">Refund Payment Dialog</h3>
+                    <h3 className="font-bold text-sm text-neutral-900">Refund card payment</h3>
                     <p className="text-[11px] text-neutral-500">
-                      Target: {booking.trackingId} • {booking.passengerName}
+                      {booking.trackingId} • {booking.passengerName}
                     </p>
                   </div>
                   <button
                     type="button"
+                    aria-label="Close refund"
                     onClick={() => setRefundOpen(false)}
                     className="rounded-full p-1 text-neutral-400 hover:text-neutral-700 transition"
                   >
@@ -625,33 +640,26 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
                   </button>
                 </div>
 
-                <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3 space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                    Reversal Amount
-                  </div>
-                  <div className="text-xl font-black font-mono text-[#C4161C]">
-                    {formatMoney(booking.finalFareCents || booking.quotedFareCents + booking.quotedTaxCents || 1943)} CAD
-                  </div>
-                  <div className="text-[10px] text-neutral-500">
-                    Card (•••• 4242) • Automated Ledger Reversal
-                  </div>
-                </div>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-neutral-700 block">Amount (CAD)</span>
+                  <input
+                    inputMode="decimal"
+                    value={refundAmount}
+                    onChange={(event) => setRefundAmount(event.target.value)}
+                    className="w-full rounded-lg border border-neutral-300 p-2 font-mono text-sm text-neutral-800 outline-none focus:border-[#C4161C] focus:ring-1 focus:ring-[#C4161C]"
+                  />
+                </label>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-neutral-700 block">
-                    Refund Reason Code / Audit Log Note
-                  </label>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-neutral-700 block">Reason</span>
                   <textarea
                     rows={3}
                     value={refundReason}
                     onChange={(e) => setRefundReason(e.target.value)}
-                    placeholder="e.g. Duplicate booking charged twice at curb terminal / passenger cancellation request"
+                    placeholder="e.g. Passenger was charged twice"
                     className="w-full rounded-lg border border-neutral-300 p-2 text-xs text-neutral-800 outline-none focus:border-[#C4161C] focus:ring-1 focus:ring-[#C4161C]"
                   />
-                  <p className="text-[10px] text-neutral-400">
-                    Audited by AB-DOT • Logged with Dispatcher Key
-                  </p>
-                </div>
+                </label>
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-100">
                   <button
@@ -663,35 +671,55 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setRefundOpen(false)
-                      setToast('Refund requested successfully')
-                    }}
-                    className="rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-4 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
+                    disabled={busy != null}
+                    onClick={() =>
+                      void runAction('refund', async () => {
+                        const amountCents = Math.round(Number(refundAmount) * 100)
+                        if (!Number.isFinite(amountCents) || amountCents <= 0 || amountCents > totalCents) {
+                          setToast('Enter an amount up to the trip total')
+                          return false
+                        }
+                        if (!refundReason.trim()) {
+                          setToast('Reason is required')
+                          return false
+                        }
+                        const ok = await refundBooking(
+                          bookingId,
+                          { amountCents, reason: refundReason.trim() },
+                          refundKey,
+                        )
+                        if (!ok) {
+                          setToast('Could not refund this payment')
+                          return false
+                        }
+                        setRefundOpen(false)
+                        setToast('Refund sent')
+                        return true
+                      })
+                    }
+                    className="rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-4 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer disabled:opacity-60"
                   >
-                    Request Refund ({formatMoney(booking.finalFareCents || booking.quotedFareCents + booking.quotedTaxCents || 1943)} CAD)
+                    {busy === 'refund' ? 'Refunding…' : 'Refund'}
                   </button>
                 </div>
               </div>
             </div>
           ) : null}
 
-          {/* Special Passenger Directive Box */}
-          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 shadow-2xs">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1 flex items-center gap-1">
-              <FileText className="size-3 text-amber-600" />
-              <span>Special Directive</span>
+          {booking.notes ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 shadow-2xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1 flex items-center gap-1">
+                <FileText className="size-3 text-amber-600" />
+                <span>Dispatcher notes</span>
+              </div>
+              <p className="text-neutral-700">{booking.notes}</p>
             </div>
-            <p className="italic text-neutral-700">
-              "{booking.notes || 'Passenger has two suitcases and needs trunk assistance at Terminal entrance. Elderly companion traveling.'}"
-            </p>
-          </div>
+          ) : null}
 
           {/* Timeline & Audit */}
           <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold tracking-wider text-neutral-600 uppercase border-b border-neutral-100 pb-1">
-              <span>Trip Event Telemetry & Audit</span>
-              <span className="font-mono text-neutral-400">Stream #LBD-9821</span>
+            <div className="text-[11px] font-bold tracking-wider text-neutral-600 uppercase border-b border-neutral-100 pb-1">
+              Trip history
             </div>
 
             <ol className="space-y-1.5 text-xs text-neutral-600">
@@ -709,26 +737,13 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
               ))}
               {offer ? (
                 <li className="flex justify-between font-bold text-[#C4161C]">
-                  <span>Offered to Unit {offer.driverName || '—'}</span>
+                  <span>Offered to {offer.driverName || 'a driver'}</span>
                   <span>{left}s left</span>
                 </li>
               ) : null}
-              {booking.history.length === 0 && (
-                <>
-                  <li className="flex justify-between">
-                    <span>14:31 MST • Inbound booking received via Phone</span>
-                  </li>
-                  <li className="flex justify-between">
-                    <span>14:31 MST • Auto radius radar scanned 6 units</span>
-                  </li>
-                  <li className="flex justify-between">
-                    <span>14:33 MST • Ping offered to Unit U-104 (Declined)</span>
-                  </li>
-                  <li className="flex justify-between font-semibold text-neutral-800">
-                    <span>14:34 MST • Manual override: Assigned to Unit U-214</span>
-                  </li>
-                </>
-              )}
+              {booking.history.length === 0 && !offer ? (
+                <li className="text-neutral-400">No status changes recorded yet.</li>
+              ) : null}
             </ol>
           </div>
         </div>
@@ -739,11 +754,19 @@ function JobPanel({ bookingId, timezone }: { bookingId: string; timezone: string
         <div>
           Created by <span>{booking.createdBy}</span> / Assigned by {booking.assignedBy || '—'}
         </div>
-        <div className="hidden sm:block">Alberta Transportation Taxi Meter Compliance V4.2</div>
-        <div>Base Radio: 154.250 MHz</div>
+        <div>Created {formatBranchTime(booking.createdAt, timezone)}</div>
       </div>
     </div>
   )
+}
+
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('')
 }
 
 function useBranchId() {

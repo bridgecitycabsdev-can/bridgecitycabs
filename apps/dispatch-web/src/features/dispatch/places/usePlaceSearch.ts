@@ -28,6 +28,8 @@ export function usePlaceSearch() {
   const [text, setText] = useState('')
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([])
   const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const session = useRef(newSession())
   const abort = useRef<AbortController | null>(null)
 
@@ -35,26 +37,40 @@ export function usePlaceSearch() {
     const query = text.trim()
     if (query.length < 3) {
       abort.current?.abort()
+      setPending(false)
+      setError(null)
       return
     }
     const timer = setTimeout(() => {
       abort.current?.abort()
       const controller = new AbortController()
       abort.current = controller
+      setPending(true)
+      setError(null)
+      setOpen(true)
       void api
         .GET('/api/v1/places/autocomplete', {
           params: { query: { q: query, session: session.current } },
           signal: controller.signal,
         })
         .then(async (result: any) => {
-          if (controller.signal.aborted || !result.response.ok) return
+          if (controller.signal.aborted) return
+          setPending(false)
+          if (!result.response.ok) {
+            setSuggestions([])
+            setError('Place search is unavailable')
+            setOpen(true)
+            return
+          }
           const parsed = z.array(suggestionSchema).safeParse(await jsonBody(result))
           if (parsed.success) {
             setSuggestions(parsed.data)
             setOpen(true)
           }
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!controller.signal.aborted) setPending(false)
+        })
     }, DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [text])
@@ -75,9 +91,12 @@ export function usePlaceSearch() {
 
   function edit(value: string) {
     setText(value)
-    setOpen(true)
-    if (value.trim().length < 3) setSuggestions([])
+    setOpen(false)
+    if (value.trim().length < 3) {
+      setSuggestions([])
+      setError(null)
+    }
   }
 
-  return { text, edit, suggestions, open, setOpen, select }
+  return { text, edit, suggestions, open, setOpen, select, pending, error }
 }

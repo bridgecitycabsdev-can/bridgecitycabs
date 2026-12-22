@@ -7,7 +7,16 @@ export const jobRowSchema = z.object({
   status: z.string(),
   source: z.string(),
   paymentMethod: z.string().optional(),
+  quotedFareCents: z.number().optional(),
+  quotedTaxCents: z.number().optional(),
+  finalFareCents: z.number().nullable().optional(),
   passengerName: z.string(),
+  driver: z
+    .object({
+      firstName: z.string(),
+      lastName: z.string(),
+    })
+    .nullish(),
   passengerPhone: z.string(),
   notes: z.string().nullable().optional(),
   createdAt: z.union([z.string(), z.date()]).transform((value) =>
@@ -52,6 +61,22 @@ export const CLOSED_STATUSES = [
   'CLOSED',
   'CANCELLED',
 ] as const
+
+export function timeAgo(iso: string, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ${minutes % 60}m ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
+
+export function oldestJob<T extends { createdAt: string }>(jobs: T[]) {
+  return jobs.reduce<T | undefined>(
+    (oldest, job) => (!oldest || job.createdAt < oldest.createdAt ? job : oldest),
+    undefined,
+  )
+}
 
 export function stopAddress(
   stops: JobRow['stops'],

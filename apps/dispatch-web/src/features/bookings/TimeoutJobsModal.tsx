@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle,
   ArrowRight,
   MapPin,
   Plus,
@@ -15,7 +14,7 @@ import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
 import { apiErrorBody } from '@/features/bookings/api-error'
 import { CANCEL_REASONS, canAssign, canCancel } from '@/features/bookings/booking-detail'
-import { stopAddress } from '@/features/bookings/jobs-table'
+import { oldestJob, stopAddress, timeAgo } from '@/features/bookings/jobs-table'
 import { jobsPageSchema } from '@/features/bookings/jobs-table'
 import { useOpsPanels } from '@/features/bookings/ops-panels'
 import { useBookingUi } from '@/features/bookings/selection'
@@ -37,7 +36,6 @@ export function TimeoutJobsModal() {
   const setToast = useBookingUi((state) => state.setToast)
   const selectBooking = useDrafts((state) => state.selectBooking)
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<'main' | 'cancel' | 'empty' | 'care'>('main')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [cancelFor, setCancelFor] = useState<string | null>(null)
   const [cancelReason, setCancelReason] = useState<string>(CANCEL_REASONS[0].id)
@@ -76,6 +74,26 @@ export function TimeoutJobsModal() {
       return jobsPageSchema.parse(await jsonBody(result))
     },
   })
+
+  async function retryVisible() {
+    if (busyId || timeoutJobs.length === 0) return
+    setBusyId('all')
+    try {
+      for (const job of timeoutJobs) {
+        const result = await api.POST('/api/v1/bookings/{id}/retry-search', {
+          params: { path: { id: job.id } },
+        })
+        if (!result.response.ok) {
+          setToast('Could not retry every job')
+          return
+        }
+      }
+      setToast('Search restarted')
+      void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   async function retry(id: string) {
     if (busyId) return
@@ -119,7 +137,9 @@ export function TimeoutJobsModal() {
   if (!open) return null
 
   const timeoutJobs = page.data?.data ?? []
-  const count = timeoutJobs.length > 0 ? timeoutJobs.length : 3
+  const count = page.data?.meta.total ?? timeoutJobs.length
+  const oldest = oldestJob(timeoutJobs)
+  const noDriverCount = timeoutJobs.filter((job) => job.status === 'NO_DRIVER_FOUND').length
 
   return (
     <div
@@ -173,54 +193,6 @@ export function TimeoutJobsModal() {
               </button>
             </div>
           </div>
-
-          {/* Mode Tabs */}
-          <div className="mt-3 flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('main')}
-              className={`rounded-full px-3.5 py-1 text-xs font-bold transition cursor-pointer ${
-                activeTab === 'main'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Active Timeouts (Main) {count}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('cancel')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'cancel'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Cancel Action Drawer
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('empty')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'empty'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Empty State View
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('care')}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                activeTab === 'care'
-                  ? 'bg-[#C4161C] text-white shadow-xs'
-                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              Customer Care (Read-Only)
-            </button>
-          </div>
         </header>
 
         {/* Content Body */}
@@ -239,17 +211,15 @@ export function TimeoutJobsModal() {
                 Oldest timeout
               </div>
               <div className="text-xl font-bold text-neutral-900 mt-1">
-                21 min <span className="text-xs font-mono text-neutral-400 font-normal">(BC-10477)</span>
+                {oldest ? `${oldest.trackingId} · ${timeAgo(oldest.createdAt)}` : '—'}
               </div>
             </div>
 
             <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
               <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                Retried today
+                No driver found
               </div>
-              <div className="text-xl font-bold text-neutral-900 mt-1">
-                7 jobs <span className="text-xs font-semibold text-emerald-700 font-normal">(85% rescued)</span>
-              </div>
+              <div className="text-xl font-bold text-neutral-900 mt-1">{noDriverCount}</div>
             </div>
           </div>
 
@@ -257,8 +227,8 @@ export function TimeoutJobsModal() {
           <div className="space-y-2.5">
             {/* If API returns real timeout records */}
             {timeoutJobs.map((job) => {
-              const pickup = stopAddress(job.stops, 'PICKUP') || '1 Main St'
-              const dropoff = stopAddress(job.stops, 'DROPOFF') || '9 Oak Ave'
+              const pickup = stopAddress(job.stops, 'PICKUP')
+              const dropoff = stopAddress(job.stops, 'DROPOFF')
               return (
                 <div
                   key={job.id}
@@ -268,10 +238,10 @@ export function TimeoutJobsModal() {
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-[#C4161C]">{job.trackingId}</span>
                       <span className="rounded-full bg-red-100 px-2 py-0.5 font-mono text-[10px] font-bold text-[#C4161C]">
-                        {job.status === 'NO_DRIVER_FOUND' ? 'NEW TIMEOUT' : job.status}
+                        {job.status === 'NO_DRIVER_FOUND' ? 'NO DRIVER FOUND' : 'WAITING FOR DRIVER'}
                       </span>
                       <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">2m ago</span>
+                      <span className="text-xs text-neutral-500">Booked {timeAgo(job.createdAt)}</span>
                       <span className="text-neutral-400 text-xs">•</span>
                       <span className="text-xs font-bold text-neutral-900">{job.passengerName}</span>
                     </div>
@@ -328,163 +298,15 @@ export function TimeoutJobsModal() {
                 </div>
               )
             })}
-
-            {/* Default reference cards matching Image 4 when API list is empty */}
-            {timeoutJobs.length === 0 && (
-              <>
-                {/* Card 1: BC-10495 */}
-                <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10495</span>
-                      <span className="rounded-full bg-red-100 px-2 py-0.5 font-mono text-[10px] font-bold text-[#C4161C]">
-                        NEW TIMEOUT
-                      </span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">2m ago</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Sophie Tremblay</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="Assign"
-                        onClick={() => openJob('bc-10495', 'assign')}
-                        className="flex items-center gap-1 rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-2.5 py-1 text-xs font-bold text-white shadow-xs cursor-pointer"
-                      >
-                        <Plus className="size-3.5" />
-                        <span>Assign</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Retry search"
-                        onClick={() => setToast('Search restarted')}
-                        className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-2.5 py-1 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                      >
-                        <RefreshCw className="size-3 text-neutral-500" />
-                        <span>Retry search</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Cancel"
-                        onClick={() => setCancelFor('bc-10495')}
-                        className="flex size-7 items-center justify-center rounded-lg border border-red-200 bg-white hover:bg-red-50 text-[#C4161C] shadow-xs cursor-pointer"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 text-xs text-neutral-600 flex items-center gap-2">
-                    <MapPin className="size-3.5 text-neutral-400 shrink-0" />
-                    <span>Park Place Mall Door 3</span>
-                    <ArrowRight className="size-3 text-neutral-400 shrink-0" />
-                    <span>Enmax Centre</span>
-                  </div>
-                </div>
-
-                {/* Card 2: BC-10477 */}
-                <div className="rounded-xl border border-red-200 bg-red-50/20 p-3.5 shadow-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10477</span>
-                      <span className="rounded-full bg-[#8E1017] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                        CRITICAL TIMEOUT
-                      </span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-semibold text-red-700">21m elapsed</span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs font-bold text-neutral-900">Rahul Mehta</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="Assign"
-                        onClick={() => openJob('bc-10477', 'assign')}
-                        className="flex items-center gap-1 rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-2.5 py-1 text-xs font-bold text-white shadow-xs cursor-pointer"
-                      >
-                        <Plus className="size-3.5" />
-                        <span>Assign</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Retry search"
-                        onClick={() => setToast('Search restarted')}
-                        className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-2.5 py-1 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                      >
-                        <RefreshCw className="size-3 text-neutral-500" />
-                        <span>Retry search</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Cancel"
-                        onClick={() => setCancelFor('bc-10477')}
-                        className="flex size-7 items-center justify-center rounded-lg border border-red-200 bg-white hover:bg-red-50 text-[#C4161C] shadow-xs cursor-pointer"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 text-xs text-neutral-600 flex items-center gap-2">
-                    <MapPin className="size-3.5 text-neutral-400 shrink-0" />
-                    <span>Sandman Signature</span>
-                    <ArrowRight className="size-3 text-neutral-400 shrink-0" />
-                    <span>Lethbridge College</span>
-                  </div>
-
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded bg-amber-100/80 px-2 py-0.5 text-[11px] font-medium text-amber-900">
-                    <AlertTriangle className="size-3 text-amber-700" />
-                    <span>Flight connection deadline</span>
-                  </div>
-                </div>
-
-                {/* Card 3: BC-10481 */}
-                <div className="rounded-xl border border-neutral-200/90 bg-white p-3.5 shadow-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#C4161C]">BC-10481</span>
-                      <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-700">
-                        TIMED OUT
-                      </span>
-                      <span className="text-neutral-400 text-xs">•</span>
-                      <span className="text-xs text-neutral-500">14m ago</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="Assign"
-                        onClick={() => openJob('bc-10481', 'assign')}
-                        className="flex items-center gap-1 rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-2.5 py-1 text-xs font-bold text-white shadow-xs cursor-pointer"
-                      >
-                        <Plus className="size-3.5" />
-                        <span>Assign</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Retry search"
-                        onClick={() => setToast('Search restarted')}
-                        className="flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-2.5 py-1 text-xs font-semibold text-neutral-700 shadow-xs cursor-pointer"
-                      >
-                        <RefreshCw className="size-3 text-neutral-500" />
-                        <span>Retry search</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Cancel"
-                        onClick={() => setCancelFor('bc-10481')}
-                        className="flex size-7 items-center justify-center rounded-lg border border-red-200 bg-white hover:bg-red-50 text-[#C4161C] shadow-xs cursor-pointer"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
+            {page.isPending ? (
+              <p className="text-neutral-500 text-sm py-6 text-center">Loading jobs…</p>
+            ) : null}
+            {page.isError ? (
+              <p className="text-[#C4161C] text-sm py-6 text-center">Could not load timeout jobs.</p>
+            ) : null}
+            {timeoutJobs.length === 0 && page.isSuccess ? (
+              <p className="text-neutral-500 text-sm py-6 text-center">No jobs are waiting past the timeout.</p>
+            ) : null}
           </div>
 
           {/* Cancel Reason Drawer */}
@@ -524,15 +346,16 @@ export function TimeoutJobsModal() {
         {/* Modal Bottom Footer */}
         <footer className="flex flex-wrap items-center justify-between border-t border-neutral-200 bg-neutral-50 px-4 py-2.5">
           <span className="font-mono text-xs text-neutral-500">
-            Showing 1-{count} of 47 timed-out records
+            Showing {timeoutJobs.length} of {count}
           </span>
           <button
             type="button"
-            onClick={() => setToast('Retrying all eligible jobs…')}
-            className="flex items-center gap-1.5 rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
+            disabled={busyId != null || timeoutJobs.length === 0}
+            onClick={() => void retryVisible()}
+            className="flex items-center gap-1.5 rounded-lg bg-[#C4161C] hover:bg-[#9E1017] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer disabled:opacity-50"
           >
             <RotateCcw className="size-3.5" />
-            <span>Retry All Eligible ({count})</span>
+            <span>{busyId === 'all' ? 'Retrying…' : `Retry listed (${timeoutJobs.length})`}</span>
           </button>
         </footer>
       </div>

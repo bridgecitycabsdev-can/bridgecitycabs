@@ -1,5 +1,6 @@
 import { ChevronDown, LogOut, Shield } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
+import { formatRoleLabel } from '@/app/permissions'
 import { useSession } from '@/app/session'
 import { logout } from '@/features/auth/session'
 
@@ -9,18 +10,14 @@ export function UserMenu() {
   const rootRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
 
-  const displayName = profile?.email
-    ? profile.email.split('@')[0].replace('.', ' ')
-    : 'Adam D.'
+  const displayName = profile?.email ? profile.email.split('@')[0].replace('.', ' ') : 'Staff'
   const initials = displayName
     .split(' ')
     .map((s) => s[0]?.toUpperCase() ?? '')
     .slice(0, 2)
-    .join('') || 'AD'
+    .join('') || 'ST'
 
-  const roleText = profile?.role.name
-    ? roleLabel(profile.role.name)
-    : 'Head Dispatcher'
+  const roleText = formatRoleLabel(profile?.role.name)
 
   useEffect(() => {
     if (!open) return
@@ -65,7 +62,7 @@ export function UserMenu() {
           className="absolute right-0 z-30 mt-1.5 w-56 rounded-xl border border-neutral-200 bg-white p-1.5 shadow-lg shadow-neutral-200/70"
         >
           <div className="px-2.5 py-2 border-b border-neutral-100 mb-1">
-            <div className="font-semibold text-xs text-neutral-900">{profile?.email ?? 'dispatcher@bridgecabs.ca'}</div>
+            <div className="font-semibold text-xs text-neutral-900">{profile?.email ?? ''}</div>
             <div className="flex items-center gap-1 text-[11px] text-neutral-500 mt-0.5">
               <Shield className="size-3 text-emerald-600" />
               <span>{roleText}</span>
@@ -84,13 +81,4 @@ export function UserMenu() {
       ) : null}
     </div>
   )
-}
-
-function roleLabel(role: string | undefined) {
-  if (!role) return 'Dispatcher'
-  if (role === 'super_admin') return 'Super Admin'
-  return role
-    .split('_')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
 }

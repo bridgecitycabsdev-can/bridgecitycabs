@@ -18,7 +18,7 @@ import { UpdateLeaseAgreementDto } from './dto/update-lease-agreement.dto.js';
 import { LeaseAgreementsService } from './lease-agreements.service.js';
 
 @Controller('lease-agreements')
-@Roles('super_admin', 'branch_admin')
+@Roles('super_admin', 'branch_admin', 'accounts_admin')
 export class LeaseAgreementsController {
   constructor(private readonly leases: LeaseAgreementsService) {}
 

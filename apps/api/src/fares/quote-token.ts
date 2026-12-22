@@ -91,7 +91,9 @@ function isPayload(value: unknown): value is QuotePayload {
       Number.isInteger(value.subtotalCents) &&
       Number.isInteger(value.taxCents) &&
       Number.isInteger(value.totalCents) &&
-      (value.source === 'ROUTES' || value.source === 'ESTIMATE') &&
+      (value.source === 'ROUTES' ||
+        value.source === 'OSRM' ||
+        value.source === 'ESTIMATE') &&
       Number.isInteger(value.exp)
     )
   ) {

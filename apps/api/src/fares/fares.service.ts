@@ -5,6 +5,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -16,6 +17,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { calcFare } from './calc-fare.js';
 import {
   DISTANCE_SERVICE,
+  osrmSnapsNearby,
   type DistanceService,
   type DistanceSource,
 } from './distance.service.js';
@@ -244,6 +246,39 @@ export class FaresService {
     return promo;
   }
 
+  /**
+   * Driving line for the dispatch map. Coordinates are lat/lng in trip order.
+   */
+  async route(stops: { lat: number; lng: number }[]) {
+    if (stops.length < 2) {
+      throw new BadRequestException('At least two stops are required');
+    }
+    const base = this.config.get<string>('OSRM_BASE_URL')?.trim().replace(/\/$/, '');
+    if (!base) {
+      throw new ServiceUnavailableException('Driving route is not configured');
+    }
+    const coords = stops.map((stop) => `${stop.lng},${stop.lat}`).join(';');
+    let payload: unknown;
+    try {
+      const response = await fetch(
+        `${base}/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+        { signal: AbortSignal.timeout(8_000) },
+      );
+      if (!response.ok) {
+        throw new ServiceUnavailableException('Driving route is unavailable');
+      }
+      payload = await response.json();
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) throw error;
+      throw new ServiceUnavailableException('Driving route is unavailable');
+    }
+    const parsed = readDrivingRoute(payload);
+    if (!parsed) {
+      throw new ServiceUnavailableException('Driving route is unavailable');
+    }
+    return parsed;
+  }
+
   acceptQuote(
     token: string,
     expected: {
@@ -297,4 +332,45 @@ export class FaresService {
     if (!Number.isFinite(value) || value <= 0) return DEFAULT_QUOTE_TTL_SECONDS;
     return Math.floor(value);
   }
+}
+
+export function readDrivingRoute(payload: unknown): {
+  coordinates: { lat: number; lng: number }[];
+  distanceM: number;
+  durationS: number;
+} | null {
+  if (
+    !isRecord(payload) ||
+    payload.code !== 'Ok' ||
+    !Array.isArray(payload.routes) ||
+    !osrmSnapsNearby(payload.waypoints)
+  ) {
+    return null;
+  }
+  const route = payload.routes[0];
+  if (
+    !isRecord(route) ||
+    typeof route.distance !== 'number' ||
+    typeof route.duration !== 'number' ||
+    !isRecord(route.geometry) ||
+    !Array.isArray(route.geometry.coordinates)
+  ) {
+    return null;
+  }
+  const coordinates = route.geometry.coordinates.flatMap((pair) => {
+    if (!Array.isArray(pair) || typeof pair[0] !== 'number' || typeof pair[1] !== 'number') {
+      return [];
+    }
+    return [{ lat: pair[1], lng: pair[0] }];
+  });
+  if (coordinates.length < 2) return null;
+  return {
+    coordinates,
+    distanceM: Math.round(route.distance),
+    durationS: Math.round(route.duration),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

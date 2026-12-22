@@ -12,7 +12,7 @@ import type { CreateLeaseAgreementDto } from './dto/create-lease-agreement.dto.j
 import type { LeaseAgreementQuery } from './dto/lease-agreement-query.dto.js';
 import type { UpdateLeaseAgreementDto } from './dto/update-lease-agreement.dto.js';
 
-const ADMIN_ROLES = ['super_admin', 'branch_admin'] as const;
+const ADMIN_ROLES = ['super_admin', 'branch_admin', 'accounts_admin'] as const;
 
 const leaseInclude = {
   driver: {

@@ -38,7 +38,7 @@ describe('dispatch route', () => {
     useSession.getState().clear()
   })
 
-  it.each(['super_admin', 'branch_admin', 'dispatcher', 'customer_care'])(
+  it.each(['super_admin', 'branch_admin', 'accounts_admin', 'dispatcher', 'customer_care'])(
     'lets %s open /dispatch',
     (role) => {
       useSession.getState().setAccessToken('token')
@@ -47,6 +47,49 @@ describe('dispatch route', () => {
       expect(within(view.container).getByText('Board')).toBeTruthy()
     },
   )
+
+  it('redirects a dispatcher away from admin setup sections back to /dispatch', () => {
+    useSession.getState().setAccessToken('token')
+    useSession.getState().setProfile(profile('dispatcher'))
+    const view = render(
+      <MemoryRouter initialEntries={['/fare-rules']}>
+        <Routes>
+          <Route path="/dispatch" element={<p>Board</p>} />
+          <Route
+            path="/fare-rules"
+            element={
+              <DispatchGate section="fare-rules">
+                <p>Fare Rules</p>
+              </DispatchGate>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(within(view.container).getByText('Board')).toBeTruthy()
+    expect(within(view.container).queryByText('Fare Rules')).toBeNull()
+  })
+
+  it('lets branch_admin open admin setup sections like /fare-rules', () => {
+    useSession.getState().setAccessToken('token')
+    useSession.getState().setProfile(profile('branch_admin'))
+    const view = render(
+      <MemoryRouter initialEntries={['/fare-rules']}>
+        <Routes>
+          <Route path="/dispatch" element={<p>Board</p>} />
+          <Route
+            path="/fare-rules"
+            element={
+              <DispatchGate section="fare-rules">
+                <p>Fare Rules</p>
+              </DispatchGate>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(within(view.container).getByText('Fare Rules')).toBeTruthy()
+  })
 
   it.each(['driver', 'passenger'])('keeps a %s token off /dispatch', (role) => {
     useSession.getState().setAccessToken('token')

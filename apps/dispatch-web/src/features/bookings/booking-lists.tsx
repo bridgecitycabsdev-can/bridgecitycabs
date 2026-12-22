@@ -20,8 +20,8 @@ const TAB_LABEL: Record<BookingTab, string> = {
 }
 
 const ZONES = [
-  { id: 'INSIDE_TOWN', title: 'Within Town', liveCount: 4 },
-  { id: 'OUT_OF_TOWN', title: 'Out of Town', liveCount: 2 },
+  { id: 'INSIDE_TOWN', title: 'Within Town' },
+  { id: 'OUT_OF_TOWN', title: 'Out of Town' },
 ] as const
 
 type ZoneId = (typeof ZONES)[number]['id']
@@ -79,7 +79,7 @@ export function BookingLists() {
       return dispatchConfigSchema.parse(await jsonBody(result))
     },
   })
-  const paymentBadge = config.data?.paymentPendingAlertCount ?? 5
+  const paymentBadge = config.data?.paymentPendingAlertCount ?? 0
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -88,9 +88,6 @@ export function BookingLists() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-bold tracking-tight text-neutral-900">Active Jobs Board</h2>
-            <span className="flex size-5 items-center justify-center rounded-full bg-[#C4161C] font-mono text-[10px] font-bold text-white">
-              9
-            </span>
           </div>
 
           {/* Audio Alerts Toggle */}
@@ -128,9 +125,11 @@ export function BookingLists() {
           >
             <span className="size-1.5 rounded-full bg-[#C4161C]" />
             <span>Timeout</span>
-            <span className="rounded-full bg-[#C4161C] px-1.5 py-0.2 font-mono text-[10px] text-white">
-              {badge > 0 ? badge : 3}
-            </span>
+            {badge > 0 ? (
+              <span className="rounded-full bg-[#C4161C] px-1.5 py-0.2 font-mono text-[10px] text-white">
+                {badge > 99 ? '99+' : badge}
+              </span>
+            ) : null}
           </button>
 
           <button
@@ -140,9 +139,11 @@ export function BookingLists() {
           >
             <span className="size-1.5 rounded-full bg-amber-600" />
             <span>Payment</span>
-            <span className="rounded-full bg-amber-600 px-1.5 py-0.2 font-mono text-[10px] text-white">
-              {paymentBadge > 0 ? paymentBadge : 5}
-            </span>
+            {paymentBadge > 0 ? (
+              <span className="rounded-full bg-amber-600 px-1.5 py-0.2 font-mono text-[10px] text-white">
+                {paymentBadge > 99 ? '99+' : paymentBadge}
+              </span>
+            ) : null}
           </button>
 
           <button
@@ -158,36 +159,19 @@ export function BookingLists() {
       {/* Zone Boards */}
       <div className="min-h-0 flex-1 overflow-auto divide-y divide-neutral-200">
         {ZONES.map((zone) => (
-          <ZoneBoard
-            key={zone.id}
-            zone={zone.id}
-            title={zone.title}
-            liveCount={zone.liveCount}
-          />
+          <ZoneBoard key={zone.id} zone={zone.id} title={zone.title} />
         ))}
       </div>
 
       {/* Bottom Footer Status */}
-      <div className="border-t border-neutral-200 bg-neutral-50 px-3 py-2 flex items-center justify-between text-[10px] font-mono text-neutral-500">
-        <div className="flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-emerald-500" />
-          <span>Dispatch CAD Broker: NOMINAL</span>
-        </div>
-        <div>Queue Latency: 120ms</div>
+      <div className="border-t border-neutral-200 bg-neutral-50 px-3 py-2 text-[10px] font-mono text-neutral-500">
+        Jobs refresh from the branch list. Select a row to assign, edit, or cancel.
       </div>
     </div>
   )
 }
 
-function ZoneBoard({
-  zone,
-  title,
-  liveCount,
-}: {
-  zone: ZoneId
-  title: string
-  liveCount: number
-}) {
+function ZoneBoard({ zone, title }: { zone: ZoneId; title: string }) {
   const [tab, setTab] = useState<BookingTab>('unassigned')
   const role = useSession((state) => state.profile?.role.name)
   const selectedBranchId = useSession((state) => state.branchId)
@@ -228,18 +212,11 @@ function ZoneBoard({
             {title}
           </h3>
           <span className="rounded-full bg-neutral-100 px-2 py-0.2 font-mono text-[10px] font-semibold text-neutral-600">
-            {liveCount} live
+            {query.isPending ? '…' : apiBookings.length}
           </span>
         </div>
 
-        {/* Tab Filters */}
-        <div className="flex items-center gap-1" role="tablist" aria-label={title}>
-          <button
-            type="button"
-            className="text-[11px] font-semibold text-[#C4161C] hover:underline cursor-pointer"
-          >
-            All ({liveCount})
-          </button>
+        <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label={title}>
           {TABS.map((item) => (
             <button
               key={item}
@@ -286,7 +263,9 @@ function ZoneBoard({
             >
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span className="text-[#C4161C] font-mono">{booking.trackingId}</span>
-                <span className="font-mono text-[11px] text-neutral-400">14:31</span>
+                <span className="font-mono text-[11px] text-neutral-400">
+                  {booking.scheduledAt ? 'Later' : booking.status.replaceAll('_', ' ')}
+                </span>
               </div>
               <div className="font-bold text-neutral-900 text-xs mt-0.5">{booking.passengerName}</div>
               {pickup ? <div className="text-[11px] text-neutral-500 truncate mt-0.5">{pickup}</div> : null}
@@ -295,173 +274,15 @@ function ZoneBoard({
                   {booking.driver ? `Driver: ${driverName(booking.driver)}` : 'Unassigned (Queued)'}
                 </span>
                 <span className="font-semibold text-[#C4161C] flex items-center gap-1">
-                  Assign Now <ArrowRight className="size-3" />
+                  {booking.driver ? 'Open' : 'Assign'} <ArrowRight className="size-3" />
                 </span>
               </div>
             </div>
           )
         })}
-
-        {/* If no API bookings, render the exact cards illustrated in Image 2 */}
-        {apiBookings.length === 0 && zone === 'INSIDE_TOWN' && (
-          <>
-            {/* Card 1: BC-10490 */}
-            <div
-              onClick={() => openJob('bc-10490')}
-              className="rounded-xl border border-red-200 bg-red-50/30 p-2.5 text-left shadow-xs transition hover:border-[#C4161C] cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-[#C4161C] px-1 py-0.2 font-mono text-[9px] font-bold text-white">
-                    NEW
-                  </span>
-                  <span className="font-mono font-bold text-[#C4161C]">BC-10490</span>
-                  <span className="text-neutral-400">•</span>
-                  <span className="font-bold text-neutral-900">Tanner Ross</span>
-                </div>
-                <span className="font-mono text-[11px] text-neutral-400">14:31</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-600">
-                <span className="truncate">920 4th Ave S → Safeway West</span>
-                <span className="font-medium text-neutral-500">Sedan</span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] border-t border-red-100 pt-1.5">
-                <span className="text-neutral-600">Offering to U-104 (Mateo)</span>
-                <span className="font-mono font-bold text-[#C4161C]">11s left</span>
-              </div>
-              <div className="mt-1 h-1 w-full rounded-full bg-red-100 overflow-hidden">
-                <div className="h-full bg-[#C4161C] w-2/3" />
-              </div>
-            </div>
-
-            {/* Card 2: BC-10482 */}
-            <div
-              onClick={() => openJob('bc-10482')}
-              className="rounded-xl border border-neutral-200/90 bg-white p-2.5 text-left shadow-xs transition hover:border-[#C4161C] cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-[#C4161C]">BC-10482</span>
-                  <span className="text-neutral-400">•</span>
-                  <span className="font-bold text-neutral-900">Elena Rostova</span>
-                </div>
-                <span className="font-mono text-[11px] text-neutral-400">14:26</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-600">
-                <span className="truncate">Park Place Mall → Enmax</span>
-                <span className="rounded bg-pink-50 px-1.5 py-0.2 text-[10px] font-semibold text-pink-700 border border-pink-200">
-                  Lady Only
-                </span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] border-t border-neutral-100 pt-1.5">
-                <span className="text-neutral-600">Driver: U-214 Harpreet S.</span>
-                <span className="font-mono font-semibold text-neutral-800">$19.43 • Cash</span>
-              </div>
-            </div>
-
-            {/* Card 3: BC-10480 */}
-            <div
-              onClick={() => openJob('bc-10480')}
-              className="rounded-xl border border-neutral-200/90 bg-white p-2.5 text-left shadow-xs transition hover:border-[#C4161C] cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-[#C4161C]">BC-10480</span>
-                  <span className="text-neutral-400">•</span>
-                  <span className="font-bold text-neutral-900">Marcus Vance</span>
-                </div>
-                <span className="font-mono text-[11px] text-neutral-400">14:22</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-600">
-                <span className="truncate">Lethbridge Senior Centre → Renal Clinic</span>
-                <span className="rounded bg-blue-50 px-1.5 py-0.2 text-[10px] font-semibold text-blue-700 border border-blue-200">
-                  Accessible
-                </span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] border-t border-neutral-100 pt-1.5">
-                <span className="text-neutral-600">Driver: U-209 Robert T.</span>
-                <span className="font-mono font-semibold text-neutral-800">$16.20 • Card</span>
-              </div>
-            </div>
-
-            {/* Card 4: BC-10478 */}
-            <div
-              onClick={() => openJob('bc-10478')}
-              className="rounded-xl border border-neutral-200/90 bg-white p-2.5 text-left shadow-xs transition hover:border-[#C4161C] cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-[#C4161C]">BC-10478</span>
-                  <span className="text-neutral-400">•</span>
-                  <span className="font-bold text-neutral-900">Clara Beauchamp</span>
-                </div>
-                <span className="font-mono text-[11px] text-neutral-400">14:18</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-600">
-                <span className="truncate">2811 5th Ave N → Chinook Reg Hospital</span>
-                <span className="text-neutral-500 font-medium">Sedan</span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] border-t border-neutral-100 pt-1.5">
-                <span className="text-neutral-500 font-medium">Unassigned (Queued)</span>
-                <span className="font-bold text-[#C4161C] flex items-center gap-1">
-                  Assign Now <ArrowRight className="size-3" />
-                </span>
-              </div>
-            </div>
-          </>
-        )}
-
-        {apiBookings.length === 0 && zone === 'OUT_OF_TOWN' && (
-          <>
-            {/* Card 5: BC-10465 */}
-            <div
-              onClick={() => openJob('bc-10465')}
-              className="rounded-xl border border-neutral-200/90 bg-white p-2.5 text-left shadow-xs transition hover:border-[#C4161C] cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-[#C4161C]">BC-10465</span>
-                  <span className="text-neutral-400">•</span>
-                  <span className="font-bold text-neutral-900">Douglas MacIntyre</span>
-                </div>
-                <span className="font-mono text-[11px] text-neutral-400">14:05</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-600">
-                <span className="truncate">Lethbridge Downtown → Coaldale AB</span>
-                <span className="rounded bg-neutral-100 px-1.5 py-0.2 text-[10px] font-medium text-neutral-600">
-                  Hwy 3 E
-                </span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] border-t border-neutral-100 pt-1.5">
-                <span className="text-neutral-600">Driver: U-112 Jesse P.</span>
-                <span className="font-mono font-semibold text-neutral-800">$48.00 (Flat)</span>
-              </div>
-            </div>
-
-            {/* Card 6: BC-10452 */}
-            <div
-              onClick={() => openJob('bc-10452')}
-              className="rounded-xl border border-neutral-200/90 bg-white p-2.5 text-left shadow-xs transition hover:border-[#C4161C] cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-[#C4161C]">BC-10452</span>
-                  <span className="text-neutral-400">•</span>
-                  <span className="font-bold text-neutral-900">Kelsey Thorne</span>
-                </div>
-                <span className="font-mono text-[11px] text-neutral-400">13:50</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-600">
-                <span className="truncate">Airport (YQL) → Fort Macleod</span>
-                <span className="text-neutral-500 font-medium">Van (6+)</span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] border-t border-neutral-100 pt-1.5">
-                <span className="text-neutral-600">Driver: U-302 Jessica L.</span>
-                <span className="font-mono font-semibold text-neutral-800">$85.50 • Card</span>
-              </div>
-            </div>
-          </>
-        )}
+        {apiBookings.length === 0 && !query.isPending && !waitingForBranch ? (
+          <p className="text-neutral-400 text-xs py-3">No jobs in this list.</p>
+        ) : null}
       </div>
     </section>
   )

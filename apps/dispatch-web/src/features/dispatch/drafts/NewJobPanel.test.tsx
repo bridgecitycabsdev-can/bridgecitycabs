@@ -59,13 +59,14 @@ describe('New Job panel', () => {
     )
   })
 
-  it('shows New Job and Edit Job tabs, and Cash as the only payment', async () => {
+  it('shows New Job and Edit Job tabs, with Cash and Corp Account billing', async () => {
     renderPanel()
     expect(screen.getByRole('heading', { name: 'Jobs Section' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /New Job #1/ })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Edit Job' })).toBeTruthy()
     expect(screen.getByText('Cash')).toBeTruthy()
-    expect(screen.getByText('Card').getAttribute('title')).toMatch(/payments/i)
+    expect(screen.getByText('Corp Account')).toBeTruthy()
+    expect(screen.getByText('Card').closest('button')?.getAttribute('title')).toMatch(/passenger app/i)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Book' })).toBeTruthy())
   })
 

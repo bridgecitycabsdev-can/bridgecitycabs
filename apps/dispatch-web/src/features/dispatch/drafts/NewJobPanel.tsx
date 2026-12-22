@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Banknote, CreditCard, Landmark, Plus, RotateCcw } from 'lucide-react'
+import { Banknote, CreditCard, Landmark, Plus, RotateCcw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
 import { EditJobForm } from '@/features/bookings/EditJobForm'
 import { useBookingUi } from '@/features/bookings/selection'
+import { CorporateAccountPicker } from '@/features/dispatch/drafts/CorporateAccountPicker'
 import { LocationFields } from '@/features/dispatch/drafts/LocationFields'
 import { PassengerFields } from '@/features/dispatch/drafts/PassengerFields'
 import { QuoteCard } from '@/features/dispatch/drafts/QuoteCard'
@@ -76,11 +77,7 @@ export function NewJobPanel() {
                 <h2 className="text-xs font-bold tracking-tight text-neutral-900">
                   New Dispatch Job
                 </h2>
-                <span className="rounded bg-neutral-100 border border-neutral-200 px-1.5 py-0.2 font-mono text-[9px] font-bold text-neutral-600 uppercase">
-                  MANUAL ENTRY
-                </span>
               </div>
-              <div className="font-mono text-[10px] text-neutral-400">Terminal Key: CAD-01</div>
             </div>
           </div>
           <div className="flex items-center gap-1">
@@ -168,7 +165,6 @@ function DraftJobForm({ draft }: { draft: Draft }) {
   const [booking, setBooking] = useState(false)
   const [quoteBusy, setQuoteBusy] = useState(false)
   const [toast, setToast] = useState<{ trackingId: string } | null>(null)
-  const [billingMethod, setBillingMethod] = useState<'cash' | 'card' | 'account'>('cash')
   const requestSeq = useRef(0)
 
   const configQuery = useQuery({
@@ -197,7 +193,8 @@ function DraftJobForm({ draft }: { draft: Draft }) {
   // Set default vehicle type when loaded
   useEffect(() => {
     if (!draft.form.vehicleTypeId && vehiclesQuery.data && vehiclesQuery.data.length > 0) {
-      patch(draft.id, { vehicleTypeId: vehiclesQuery.data[0].id })
+      const sedan = vehiclesQuery.data.find((type) => /sedan/i.test(type.name))
+      patch(draft.id, { vehicleTypeId: (sedan ?? vehiclesQuery.data[0]).id })
     }
   }, [draft.form.vehicleTypeId, draft.id, patch, vehiclesQuery.data])
 
@@ -224,13 +221,10 @@ function DraftJobForm({ draft }: { draft: Draft }) {
           body: {
             branchId: branchId ?? undefined,
             stops: stops.map((item) => ({
-              address: item.address,
               lat: item.lat,
               lng: item.lng,
-              placeId: item.placeId,
             })),
             zone: (overrideZone ?? draft.form.zone) ?? undefined,
-            vehicleTypeId: draft.form.vehicleTypeId || undefined,
           },
         })
         if (seq !== requestSeq.current) return
@@ -263,7 +257,7 @@ function DraftJobForm({ draft }: { draft: Draft }) {
     } else {
       next[index] = { address: '', placeId: '', lat: 0, lng: 0 }
     }
-    patch(draft.id, { vias: next })
+    patch(draft.id, { vias: next, zone: null })
   }
 
   const assignMode = resolvedAssignMode(draft.form, config)
@@ -317,8 +311,10 @@ function DraftJobForm({ draft }: { draft: Draft }) {
     }
   }
 
-  const quoteTotal = draft.quote?.options?.[0]?.totalCents
-  const priceDisplay = quoteTotal ? `$${(quoteTotal / 100).toFixed(2)}` : '$19.43'
+  const selectedOption = draft.quote?.options.find(
+    (row) => row.vehicleTypeId === draft.form.vehicleTypeId,
+  )
+  const priceDisplay = selectedOption ? `$${(selectedOption.totalCents / 100).toFixed(2)}` : null
 
   return (
     <form
@@ -328,26 +324,14 @@ function DraftJobForm({ draft }: { draft: Draft }) {
         void book()
       }}
     >
-      {/* Open booking conflict warning */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-950 shadow-2xs">
-        <AlertTriangle className="size-4 shrink-0 text-amber-600 mt-0.5" />
-        <div>
-          <div className="font-bold text-[11px] text-amber-900 uppercase tracking-wide">
-            Open booking conflict detected
-          </div>
-          <div className="text-amber-800 text-xs mt-0.5 font-medium">
-            Anita Rao has an active SOS trip #BC-10482 on Unit U-214.
-          </div>
-        </div>
-      </div>
       {/* 1. ITINERARY ROUTE */}
       <LocationFields
         pickup={draft.form.pickup}
         dropoff={draft.form.dropoff}
         vias={draft.form.vias}
         errors={draft.errors}
-        onPickup={(place) => patch(draft.id, { pickup: place })}
-        onDropoff={(place) => patch(draft.id, { dropoff: place })}
+        onPickup={(place) => patch(draft.id, { pickup: place, zone: null })}
+        onDropoff={(place) => patch(draft.id, { dropoff: place, zone: null })}
         onVia={viaPlace}
         onAddVia={() => {
           if (draft.form.vias.length >= 3) return
@@ -370,49 +354,29 @@ function DraftJobForm({ draft }: { draft: Draft }) {
         </legend>
 
         {/* 3 Option Cards */}
-        <div className="grid grid-cols-3 gap-2">
-          {/* Card 1: Sedan */}
-          <button
-            type="button"
-            onClick={() => {
-              const sedan = vehiclesQuery.data?.find((v) => v.name.toLowerCase().includes('sedan'))
-              if (sedan) patch(draft.id, { vehicleTypeId: sedan.id })
-            }}
-            className={`rounded-lg border p-2 text-left transition cursor-pointer ${
-              !draft.form.vanOnly
-                ? 'border-[#C4161C] bg-red-50/20 ring-1 ring-[#C4161C]'
-                : 'border-neutral-200 hover:border-neutral-300'
-            }`}
-          >
-            <div className="font-bold text-xs text-neutral-900">Sedan</div>
-            <div className="text-[10px] text-neutral-500">1-4 Pax</div>
-          </button>
-
-          {/* Card 2: Van (6+) */}
-          <button
-            type="button"
-            onClick={() => {
-              const van = vehiclesQuery.data?.find((v) => v.name.toLowerCase().includes('van'))
-              if (van) patch(draft.id, { vehicleTypeId: van.id, vanOnly: true })
-            }}
-            className={`rounded-lg border p-2 text-left transition cursor-pointer ${
-              draft.form.vanOnly
-                ? 'border-[#C4161C] bg-red-50/20 ring-1 ring-[#C4161C]'
-                : 'border-neutral-200 hover:border-neutral-300'
-            }`}
-          >
-            <div className="font-bold text-xs text-neutral-900">Van (6+)</div>
-            <div className="text-[10px] text-neutral-500">+ $5.00</div>
-          </button>
-
-          {/* Card 3: Accessible */}
-          <button
-            type="button"
-            className="rounded-lg border border-neutral-200 p-2 text-left hover:border-neutral-300 transition cursor-pointer"
-          >
-            <div className="font-bold text-xs text-neutral-900">Accessible</div>
-            <div className="text-[10px] text-neutral-500">Ramp</div>
-          </button>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {vehiclesQuery.data?.map((type) => {
+            const selected = type.id === draft.form.vehicleTypeId
+            const option = draft.quote?.options.find((row) => row.vehicleTypeId === type.id)
+            return (
+              <button
+                key={type.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => patch(draft.id, { vehicleTypeId: type.id })}
+                className={`rounded-lg border p-2 text-left transition cursor-pointer ${
+                  selected
+                    ? 'border-[#C4161C] bg-red-50/20 ring-1 ring-[#C4161C]'
+                    : 'border-neutral-200 hover:border-neutral-300'
+                }`}
+              >
+                <div className="font-bold text-xs text-neutral-900">{type.name}</div>
+                <div className="text-[10px] text-neutral-500">
+                  {option ? `$${(option.totalCents / 100).toFixed(2)}` : 'Price after route'}
+                </div>
+              </button>
+            )
+          })}
         </div>
 
         {/* Checkboxes */}
@@ -437,7 +401,6 @@ function DraftJobForm({ draft }: { draft: Draft }) {
               <span>Lady Only</span>
             </label>
           </div>
-          <span className="font-mono text-[10px] text-neutral-400">Pref ID #81</span>
         </div>
 
         {/* Hidden or backup select to guarantee tests and accessibility */}
@@ -564,42 +527,37 @@ function DraftJobForm({ draft }: { draft: Draft }) {
         <span className="text-[11px] font-bold tracking-wider text-neutral-600 uppercase block">
           BILLING ACCOUNT
         </span>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Billing">
           <button
             type="button"
-            onClick={() => setBillingMethod('card')}
-            title="Coming with payments"
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-semibold transition cursor-pointer ${
-              billingMethod === 'card'
-                ? 'bg-[#C4161C] text-white shadow-xs'
-                : 'border border-neutral-200 bg-neutral-50 text-neutral-600 hover:bg-neutral-100'
-            }`}
+            disabled
+            title="Card trips are booked from the passenger app, which holds the card with Stripe"
+            className="flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-semibold border border-neutral-200 bg-neutral-50 text-neutral-400 cursor-not-allowed"
           >
             <CreditCard className="size-3.5" />
-            <span>In-Car Terminal</span>
-            <span title="Coming with payments" className="sr-only">Card</span>
+            <span>Card</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setBillingMethod('account')}
-            title="Coming with corporate accounts"
+            aria-pressed={draft.form.billing === 'ACCOUNT'}
+            onClick={() => patch(draft.id, { billing: 'ACCOUNT' })}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-semibold transition cursor-pointer ${
-              billingMethod === 'account'
+              draft.form.billing === 'ACCOUNT'
                 ? 'bg-[#C4161C] text-white shadow-xs'
                 : 'border border-neutral-200 bg-neutral-50 text-neutral-600 hover:bg-neutral-100'
             }`}
           >
             <Landmark className="size-3.5" />
             <span>Corp Account</span>
-            <span title="Coming with corporate accounts" className="sr-only">Account</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setBillingMethod('cash')}
+            aria-pressed={draft.form.billing === 'CASH'}
+            onClick={() => patch(draft.id, { billing: 'CASH', account: null })}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-semibold transition cursor-pointer ${
-              billingMethod === 'cash'
+              draft.form.billing === 'CASH'
                 ? 'bg-[#C4161C] text-white shadow-xs'
                 : 'border border-neutral-200 bg-neutral-50 text-neutral-600 hover:bg-neutral-100'
             }`}
@@ -610,36 +568,12 @@ function DraftJobForm({ draft }: { draft: Draft }) {
         </div>
       </div>
 
-      {billingMethod === 'account' ? (
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 space-y-2.5 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-neutral-500 uppercase">
-              CORPORATE ACCOUNT LOOKUP
-            </span>
-            <span className="rounded-full bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-              Pre-authorized corporate billing
-            </span>
-          </div>
-          <div className="rounded-lg border border-neutral-200 bg-white p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-xs text-neutral-900">Prairie Health Group • ACC-014</span>
-              <span className="font-mono text-[10px] text-neutral-500">Net 30 Invoicing</span>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-neutral-500">Credit Pool</span>
-                <span className="font-semibold text-neutral-700">$4,200 of $5,000 used (84%)</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-neutral-100 overflow-hidden">
-                <div className="h-full bg-[#C4161C] rounded-full" style={{ width: '84%' }} />
-              </div>
-            </div>
-            <div className="pt-2 border-t border-neutral-100 flex items-center justify-between text-[11px]">
-              <span className="text-neutral-500">Authorized Contact:</span>
-              <span className="font-medium text-neutral-800">Dr. K. Vance (Primary Dispatch Contact)</span>
-            </div>
-          </div>
-        </div>
+      {draft.form.billing === 'ACCOUNT' ? (
+        <CorporateAccountPicker
+          value={draft.form.account}
+          error={draft.errors.account}
+          onChange={(account) => patch(draft.id, { account })}
+        />
       ) : null}
 
       {/* Quote summary card */}
@@ -666,7 +600,13 @@ function DraftJobForm({ draft }: { draft: Draft }) {
         className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#C4161C] hover:bg-[#9E1017] text-white py-3 px-4 font-bold text-sm shadow-md transition active:scale-[0.98] disabled:opacity-60 cursor-pointer"
       >
         <span>▲</span>
-        <span>{booking ? 'Booking…' : `Book & Broadcast Job (${priceDisplay})`}</span>
+        <span>
+          {booking
+            ? 'Booking…'
+            : priceDisplay
+              ? `Book & Broadcast Job (${priceDisplay})`
+              : 'Book & Broadcast Job'}
+        </span>
       </button>
 
       {toast ? (

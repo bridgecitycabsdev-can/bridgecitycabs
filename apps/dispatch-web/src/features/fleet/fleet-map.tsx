@@ -1,25 +1,31 @@
-import { APIProvider, AdvancedMarker, Map } from '@vis.gl/react-google-maps'
-import { Car, Navigation } from 'lucide-react'
-import { memo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { LatLngExpression } from 'leaflet'
+import { divIcon } from 'leaflet'
+import { Navigation } from 'lucide-react'
+import { memo, useEffect, useMemo, useState } from 'react'
+import { MapContainer, Marker, Polyline, TileLayer, useMap } from 'react-leaflet'
 import { useStoreWithEqualityFn } from 'zustand/traditional'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
 import { apiErrorBody } from '@/features/bookings/api-error'
 import {
   canAssign,
-  dropoffStop,
   formatDistance,
   metersBetween,
   pickupStop,
 } from '@/features/bookings/booking-detail'
 import { useBookingUi } from '@/features/bookings/selection'
 import { useBookingDetail } from '@/features/bookings/use-booking-detail'
+import { useDrafts } from '@/features/dispatch/drafts/store'
 import { chipForStatus, driverMarkerView, useFleet, visibleDriverIds } from '@/features/fleet/store'
 import { api } from '@/lib/api'
+import { getAccessToken } from '@/app/session'
 import { env } from '@/lib/env'
-import { useQueryClient } from '@tanstack/react-query'
+import 'leaflet/dist/leaflet.css'
 
-const LETHBRIDGE = { lat: 49.6935, lng: -112.8418 }
+const LETHBRIDGE: LatLngExpression = [49.6935, -112.8418]
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+const OSM_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 
 function sameIds(left: string[], right: string[]) {
   if (left.length !== right.length) return false
@@ -37,215 +43,147 @@ export function FleetMap() {
   )
   const selectedId = useBookingUi((state) => state.selectedId)
   const booking = useBookingDetail(selectedId)
-  const pickup = booking.data ? pickupStop(booking.data.stops) : null
-  const dropoff = booking.data ? dropoffStop(booking.data.stops) : null
-
-  if (!env.googleMapsKey || !env.googleMapsMapId) {
-    return <VectorDispatchMap />
-  }
+  const draft = useDrafts((state) => state.drafts.find((row) => row.id === state.activeId) ?? null)
+  const draftStops = draftStopsOf(draft?.form.pickup ?? null, draft?.form.vias ?? [], draft?.form.dropoff ?? null)
+  const jobStops = booking.data
+    ? [...booking.data.stops].sort((left, right) => left.sequence - right.sequence)
+    : []
+  const stops = draftStops.length > 0 ? draftStops : jobStops
+  const pickup = stops[0] ?? null
+  const dropoff = stops.length >= 2 ? stops[stops.length - 1] : null
+  const vias = stops.slice(1, -1)
+  const route = useDrivingRoute(stops)
 
   return (
-    <APIProvider apiKey={env.googleMapsKey}>
-      <div className="relative h-full w-full">
-        <Map
-          mapId={env.googleMapsMapId}
-          reuseMaps
-          defaultCenter={LETHBRIDGE}
-          defaultZoom={12}
-          gestureHandling="greedy"
-          className="h-full w-full"
-        >
-          {ids.map((id) => (
-            <DriverMarker key={id} id={id} />
-          ))}
-          {pickup ? (
-            <AdvancedMarker position={{ lat: pickup.lat, lng: pickup.lng }} title="Pickup">
-              <StopPin label="P" color="var(--color-success)" />
-            </AdvancedMarker>
-          ) : null}
-          {dropoff ? (
-            <AdvancedMarker position={{ lat: dropoff.lat, lng: dropoff.lng }} title="Drop-off">
-              <StopPin label="D" color="var(--color-brand)" />
-            </AdvancedMarker>
-          ) : null}
-        </Map>
-        <MapAssignPrompt bookingId={selectedId} />
-        <MapTrackingHud />
-      </div>
-    </APIProvider>
-  )
-}
-
-/** Vector fallback map faithfully matching the design and layout in Image 2 */
-function VectorDispatchMap() {
-  return (
-    <div className="relative h-full w-full overflow-hidden bg-[#EBF2EA] select-none">
-      {/* Background road network and river SVG */}
-      <svg
-        className="absolute inset-0 h-full w-full"
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 800 500"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <defs>
-          <linearGradient id="riverGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#A8CEE8" />
-            <stop offset="100%" stopColor="#8AB8DE" />
-          </linearGradient>
-          <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="2" stdDeviation="2" floodOpacity="0.2" />
-          </filter>
-        </defs>
-
-        {/* River (Oldman River valley) */}
-        <path
-          d="M 280 0 Q 320 180 340 260 T 310 500 L 230 500 Q 250 260 210 180 T 220 0 Z"
-          fill="url(#riverGrad)"
-          opacity="0.9"
-        />
-
-        {/* Grid roads */}
-        <line x1="0" y1="120" x2="800" y2="120" stroke="#FFFFFF" strokeWidth="6" />
-        <line x1="0" y1="120" x2="800" y2="120" stroke="#DFE3D5" strokeWidth="4" />
-
-        <line x1="0" y1="260" x2="800" y2="260" stroke="#FFFFFF" strokeWidth="8" />
-        <line x1="0" y1="260" x2="800" y2="260" stroke="#DFE3D5" strokeWidth="6" />
-
-        <line x1="0" y1="380" x2="800" y2="380" stroke="#FFFFFF" strokeWidth="5" />
-        <line x1="0" y1="380" x2="800" y2="380" stroke="#DFE3D5" strokeWidth="3" />
-
-        <line x1="480" y1="0" x2="480" y2="500" stroke="#FFFFFF" strokeWidth="8" />
-        <line x1="480" y1="0" x2="480" y2="500" stroke="#F0C38F" strokeWidth="5" />
-
-        <line x1="620" y1="0" x2="620" y2="500" stroke="#FFFFFF" strokeWidth="6" />
-        <line x1="620" y1="0" x2="620" y2="500" stroke="#DFE3D5" strokeWidth="4" />
-
-        {/* High Level Bridge */}
-        <rect x="225" y="210" width="115" height="12" fill="#889196" rx="2" />
-        <line x1="225" y1="216" x2="340" y2="216" stroke="#4B5563" strokeWidth="3" strokeDasharray="4 2" />
-
-        {/* Diagonal Highway 3 / Crowsnest */}
-        <path
-          d="M 50 160 Q 280 200 480 180 T 800 150"
-          stroke="#FFFFFF"
-          strokeWidth="7"
-          fill="none"
-        />
-        <path
-          d="M 50 160 Q 280 200 480 180 T 800 150"
-          stroke="#F2C078"
-          strokeWidth="4"
-          fill="none"
-        />
-
-        {/* Active Dispatch Route Line (Red Curve) */}
-        <path
-          d="M 640 190 Q 520 200 370 216 T 220 270 T 500 280"
-          stroke="#C4161C"
-          strokeWidth="4"
-          strokeDasharray="6 3"
-          fill="none"
-        />
-        <path
-          d="M 640 190 Q 520 200 370 216 T 220 270 T 500 280"
-          stroke="#C4161C"
-          strokeWidth="2"
-          fill="none"
-          opacity="0.8"
-        />
-      </svg>
-
-      {/* Map Labels */}
-      <div className="absolute top-[140px] left-[420px] font-bold text-[11px] text-neutral-600 tracking-wide">
-        Downtown Core
-      </div>
-      <div className="absolute top-[228px] left-[225px] font-mono text-[9px] font-bold text-neutral-500 uppercase">
-        HIGH LEVEL BRIDGE
-      </div>
-      <div className="absolute top-[242px] left-[225px] text-[10px] text-neutral-500">
-        Via: U of L Hall B
-      </div>
-
-      {/* Pickup Marker */}
-      <div className="absolute top-[180px] left-[610px] flex items-center gap-1.5 z-10">
-        <span className="flex size-4 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white shadow">
-          P
-        </span>
-        <span className="rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-800 shadow-xs border border-neutral-200">
-          Park Place
-        </span>
-      </div>
-
-      {/* Dropoff Marker */}
-      <div className="absolute top-[270px] left-[490px] flex items-center gap-1.5 z-10">
-        <span className="flex size-4 items-center justify-center rounded-full bg-[#C4161C] text-[10px] font-bold text-white shadow">
-          D
-        </span>
-        <span className="rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-800 shadow-xs border border-neutral-200">
-          Enmax
-        </span>
-      </div>
-
-      {/* Vehicle Markers */}
-      {/* Unit U-214 [ACTIVE] on bridge */}
-      <div className="absolute top-[204px] left-[350px] flex items-center gap-1 z-20 animate-pulse">
-        <div className="flex size-6 items-center justify-center rounded-full bg-[#C4161C] text-white shadow-md border-2 border-white">
-          <Car className="size-3.5" />
-        </div>
-        <div className="rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-bold text-[#C4161C] shadow-xs border border-red-200">
-          U-214 [ACTIVE]
-        </div>
-      </div>
-
-      {/* Other fleet units */}
-      <div className="absolute top-[160px] left-[440px] flex items-center gap-1 z-10">
-        <span className="size-2.5 rounded-full bg-emerald-500 ring-2 ring-white shadow" />
-        <span className="rounded bg-white/90 px-1 py-0.2 text-[9px] font-semibold text-neutral-700 shadow-xs border border-neutral-200">
-          U-104
-        </span>
-      </div>
-
-      <div className="absolute top-[260px] left-[390px] flex items-center gap-1 z-10">
-        <span className="size-2.5 rounded-full bg-emerald-500 ring-2 ring-white shadow" />
-        <span className="rounded bg-white/90 px-1 py-0.2 text-[9px] font-semibold text-neutral-700 shadow-xs border border-neutral-200">
-          U-112
-        </span>
-      </div>
-
-      <div className="absolute top-[310px] left-[490px] flex items-center gap-1 z-10">
-        <span className="size-2.5 rounded-full bg-blue-600 ring-2 ring-white shadow" />
-        <span className="rounded bg-white/90 px-1 py-0.2 text-[9px] font-semibold text-neutral-700 shadow-xs border border-neutral-200">
-          U-209
-        </span>
-      </div>
-
-      {/* Bottom HUD bar */}
+    <div className="fleet-map relative h-full w-full">
+      <MapContainer center={LETHBRIDGE} zoom={13} className="h-full w-full" scrollWheelZoom>
+        <TileLayer attribution={OSM_ATTRIBUTION} url={OSM_TILES} />
+        <FitSelection points={route.data?.coordinates ?? stops} />
+        {ids.map((id) => (
+          <DriverMarker key={id} id={id} />
+        ))}
+        {route.data ? (
+          <>
+            <Polyline
+              positions={route.data.coordinates.map((point) => [point.lat, point.lng])}
+              pathOptions={{ color: '#ffffff', weight: 8, opacity: 0.95 }}
+            />
+            <Polyline
+              positions={route.data.coordinates.map((point) => [point.lat, point.lng])}
+              pathOptions={{ color: '#C4161C', weight: 5, opacity: 1 }}
+            />
+          </>
+        ) : route.isError ? (
+          <Polyline
+            positions={stops.map((stop) => [stop.lat, stop.lng])}
+            pathOptions={{ color: '#C4161C', weight: 3, opacity: 0.8, dashArray: '8 8' }}
+          />
+        ) : null}
+        {pickup ? <StopMarker point={pickup} label="P" color="#059669" title="Pickup" /> : null}
+        {vias.map((stop, index) => (
+          <StopMarker
+            key={`${stop.lat},${stop.lng},${index}`}
+            point={stop}
+            label={String(index + 1)}
+            color="#2563eb"
+            title="Via stop"
+          />
+        ))}
+        {dropoff ? <StopMarker point={dropoff} label="D" color="#C4161C" title="Drop-off" /> : null}
+      </MapContainer>
+      {ids.length === 0 ? (
+        <p className="absolute top-3 left-12 z-[1000] rounded-lg bg-white/95 px-3 py-2 text-xs text-neutral-600 shadow">
+          No drivers are online. A car appears here when its driver app sends a location.
+        </p>
+      ) : null}
+      {stops.length >= 2 && route.isError ? (
+        <p className="absolute top-3 right-3 z-[1000] max-w-xs rounded-lg bg-amber-50/95 px-3 py-2 text-xs text-amber-900 shadow">
+          The road router has no route between these stops, so the dashed line is a straight-line
+          guide. Check that both places are inside the service area and the OSRM router is running.
+        </p>
+      ) : null}
+      <MapAssignPrompt bookingId={selectedId} />
       <MapTrackingHud />
     </div>
   )
 }
 
-function MapTrackingHud() {
-  return (
-    <div className="absolute bottom-3 left-4 right-4 z-20 flex items-center justify-between rounded-xl border border-neutral-200/90 bg-white/95 px-4 py-2 text-xs shadow-lg backdrop-blur-md">
-      <div className="flex items-center gap-2">
-        <span className="size-2 rounded-full bg-[#C4161C] animate-ping" />
-        <span className="size-2 -ml-3 rounded-full bg-[#C4161C]" />
-        <span className="font-semibold text-neutral-800">Active Tracking:</span>
-        <span className="font-bold text-[#C4161C]">BC-10482</span>
-      </div>
-      <div className="flex items-center gap-1.5 font-medium text-neutral-700">
-        <span>Unit:</span>
-        <span className="font-bold text-neutral-900">U-214</span>
-        <span className="text-neutral-500">(Harpreet S.)</span>
-      </div>
-      <div className="flex items-center gap-1 text-neutral-600">
-        <Navigation className="size-3.5 text-[#C4161C]" />
-        <span>ETA to Scenic Dr:</span>
-        <span className="font-bold text-neutral-900">6 min</span>
-      </div>
-    </div>
+function FitSelection({ points }: { points: { lat: number; lng: number }[] }) {
+  const map = useMap()
+  const key = points.map((point) => `${point.lat},${point.lng}`).join('|')
+  useEffect(() => {
+    if (points.length < 2) return
+    map.fitBounds(
+      points.map((point) => [point.lat, point.lng]),
+      { padding: [48, 48], maxZoom: 14 },
+    )
+  }, [key, map])
+  return null
+}
+
+function draftStopsOf(
+  pickup: { lat: number; lng: number; address: string } | null,
+  vias: { lat: number; lng: number; address: string; placeId: string }[],
+  dropoff: { lat: number; lng: number; address: string } | null,
+) {
+  const stops: { lat: number; lng: number; address: string }[] = []
+  if (pickup) stops.push(pickup)
+  for (const via of vias) {
+    if (via.placeId) stops.push(via)
+  }
+  if (dropoff) stops.push(dropoff)
+  return stops
+}
+
+function useDrivingRoute(stops: { lat: number; lng: number }[]) {
+  const key = stops.map((stop) => `${stop.lat},${stop.lng}`).join('|')
+  return useQuery({
+    queryKey: ['driving-route', key],
+    enabled: stops.length >= 2,
+    retry: 1,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const headers = new Headers({ 'Content-Type': 'application/json', 'X-Client': 'web' })
+      const token = getAccessToken()
+      if (token) headers.set('Authorization', `Bearer ${token}`)
+      const response = await fetch(`${env.apiOrigin}/api/v1/fares/route`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ stops: stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })) }),
+      })
+      if (!response.ok) throw new Error('Could not load the driving route')
+      return (await response.json()) as {
+        coordinates: { lat: number; lng: number }[]
+        distanceM: number
+        durationS: number
+      }
+    },
+  })
+}
+
+function StopMarker({
+  point,
+  label,
+  color,
+  title,
+}: {
+  point: { lat: number; lng: number; address: string }
+  label: string
+  color: string
+  title: string
+}) {
+  const icon = useMemo(
+    () =>
+      divIcon({
+        className: '',
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+        html: `<span title="${escapeHtml(point.address)}" style="display:flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:8px;border:2px solid white;background:${color};color:white;font-size:12px;font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.25)">${label}</span>`,
+      }),
+    [color, label, point.address],
   )
+  return <Marker position={[point.lat, point.lng]} icon={icon} title={title} />
 }
 
 const DriverMarker = memo(function DriverMarker({ id }: { id: string }) {
@@ -256,8 +194,18 @@ const DriverMarker = memo(function DriverMarker({ id }: { id: string }) {
   const role = useSession((state) => state.profile?.role.name)
   const booking = useBookingDetail(selectedId)
 
-  if (!driver || driver.lat == null || driver.lng == null) return null
-  const marker = driverMarkerView(driver)
+  const icon = useMemo(() => {
+    if (!driver) return null
+    const marker = driverMarkerView(driver)
+    return divIcon({
+      className: '',
+      iconSize: [36, 28],
+      iconAnchor: [18, 14],
+      html: `<span title="${escapeHtml(markerTitle(driver))}" style="display:inline-flex;min-width:28px;cursor:pointer;align-items:center;justify-content:center;border-radius:999px;border:2px solid white;padding:0 6px;background:${marker.color};color:white;font-size:11px;line-height:24px;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.3);opacity:${marker.faded ? 0.45 : 1}">${escapeHtml(marker.unit)}</span>`,
+    })
+  }, [driver])
+
+  if (!driver || driver.lat == null || driver.lng == null || !icon) return null
   const free = chipForStatus(driver.status) === 'FREE'
   const assignable =
     Boolean(selectedId) &&
@@ -266,47 +214,75 @@ const DriverMarker = memo(function DriverMarker({ id }: { id: string }) {
     free
 
   return (
-    <AdvancedMarker
-      position={{ lat: driver.lat, lng: driver.lng }}
+    <Marker
+      position={[driver.lat, driver.lng]}
+      icon={icon}
       title={markerTitle(driver)}
-      onClick={() => {
-        if (!selectedId || !booking.data) {
-          setToast(`${driver.unit} ${driver.name} · ${driver.status}`)
-          return
-        }
-        if (!assignable || driver.lat == null || driver.lng == null) {
-          setToast(`${driver.unit} ${driver.name} · ${driver.status}`)
-          return
-        }
-        const pickup = pickupStop(booking.data.stops)
-        if (!pickup) {
-          setToast('This job has no pickup location')
-          return
-        }
-        setPrompt({
-          bookingId: selectedId,
-          driverId: driver.id,
-          unit: driver.unit,
-          name: driver.name,
-          distanceM: metersBetween(
-            { lat: driver.lat, lng: driver.lng },
-            { lat: pickup.lat, lng: pickup.lng },
-          ),
-        })
+      eventHandlers={{
+        click: () => {
+          if (!selectedId || !booking.data) {
+            setToast(`${driver.unit} ${driver.name} · ${driver.status}`)
+            return
+          }
+          if (!assignable || driver.lat == null || driver.lng == null) {
+            setToast(`${driver.unit} ${driver.name} · ${driver.status}`)
+            return
+          }
+          const pickup = pickupStop(booking.data.stops)
+          if (!pickup) {
+            setToast('This job has no pickup location')
+            return
+          }
+          setPrompt({
+            bookingId: selectedId,
+            driverId: driver.id,
+            unit: driver.unit,
+            name: driver.name,
+            distanceM: metersBetween(
+              { lat: driver.lat, lng: driver.lng },
+              { lat: pickup.lat, lng: pickup.lng },
+            ),
+          })
+        },
       }}
-    >
-      <span
-        className="inline-flex min-w-7 cursor-pointer items-center justify-center rounded-full border-2 border-white px-1.5 text-[11px] leading-6 font-semibold text-white shadow"
-        style={{
-          background: marker.color,
-          opacity: marker.faded ? 0.45 : 1,
-        }}
-      >
-        {marker.unit}
-      </span>
-    </AdvancedMarker>
+    />
   )
 })
+
+function MapTrackingHud() {
+  const selectedId = useBookingUi((state) => state.selectedId)
+  const booking = useBookingDetail(selectedId)
+  const data = booking.data
+  const draft = useDrafts((state) => state.drafts.find((row) => row.id === state.activeId) ?? null)
+  const draftReady = Boolean(draft?.form.pickup && draft.form.dropoff)
+  return (
+    <div className="absolute bottom-3 left-4 right-4 z-[1000] flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200/90 bg-white/95 px-4 py-2 text-xs shadow-lg backdrop-blur-md">
+      {draftReady ? (
+        <p className="font-medium text-neutral-800">
+          New job route · {draft?.form.pickup?.address} → {draft?.form.dropoff?.address}
+        </p>
+      ) : data ? (
+        <>
+          <div className="flex items-center gap-2">
+            <span className="size-2 rounded-full bg-[#C4161C]" />
+            <span className="font-semibold text-neutral-800">Selected job</span>
+            <span className="font-bold text-[#C4161C]">{data.trackingId}</span>
+          </div>
+          <div className="font-medium text-neutral-700">
+            {data.driverUnit ? `Unit ${data.driverUnit}` : 'Unassigned'}
+            {data.driverName ? ` · ${data.driverName}` : ''}
+          </div>
+          <div className="flex items-center gap-1 text-neutral-600">
+            <Navigation className="size-3.5 text-[#C4161C]" />
+            <span>{data.status.replaceAll('_', ' ')}</span>
+          </div>
+        </>
+      ) : (
+        <p className="text-neutral-600">Set a pickup and drop-off to draw the driving route.</p>
+      )}
+    </div>
+  )
+}
 
 function MapAssignPrompt({ bookingId }: { bookingId: string | null }) {
   const prompt = useBookingUi((state) => state.mapPrompt)
@@ -350,7 +326,7 @@ function MapAssignPrompt({ bookingId }: { bookingId: string | null }) {
   }
 
   return (
-    <div className="absolute bottom-16 left-1/2 z-20 w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 rounded-lg border bg-white p-3 shadow-lg">
+    <div className="absolute bottom-16 left-1/2 z-[1000] w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 rounded-lg border bg-white p-3 shadow-lg">
       <p className="text-sm font-medium">
         Assign to Unit {prompt.unit} ({formatDistance(prompt.distanceM)} away)
       </p>
@@ -367,15 +343,12 @@ function MapAssignPrompt({ bookingId }: { bookingId: string | null }) {
   )
 }
 
-function StopPin({ label, color }: { label: string; color: string }) {
-  return (
-    <span
-      className="inline-flex size-7 items-center justify-center rounded-md border-2 border-white text-xs font-bold text-white shadow"
-      style={{ background: color }}
-    >
-      {label}
-    </span>
-  )
+function escapeHtml(value: string) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
 }
 
 function markerTitle(driver: { name: string; unit: string; stale: boolean }) {

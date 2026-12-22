@@ -1,4 +1,6 @@
 import { ArrowLeftRight, ArrowUpDown, Plus, Sparkles } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { usePlaceSearch, type PlaceDetails } from '@/features/dispatch/places/usePlaceSearch'
 import { MAX_STOPS_BETWEEN, type PlaceValue } from './schema'
 
@@ -27,7 +29,7 @@ export function LocationFields(props: Props) {
         </legend>
         <span className="flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[9px] font-semibold text-emerald-700 border border-emerald-200/60">
           <Sparkles className="size-2.5 text-emerald-600" />
-          <span>GPS Auto-Geocode</span>
+          <span>OpenStreetMap search</span>
         </span>
       </div>
 
@@ -38,7 +40,6 @@ export function LocationFields(props: Props) {
             <span className="size-2 rounded-full bg-emerald-500" />
             <span>PICKUP LOCATION</span>
           </span>
-          <span className="font-mono text-[10px] text-neutral-400">#102</span>
         </div>
         <PlaceField
           key={`pickup-${props.pickup?.placeId ?? 'empty'}`}
@@ -139,6 +140,7 @@ function PlaceField({
   onChange: (place: PlaceValue | null) => void
 }) {
   const search = usePlaceSearch()
+  const inputRef = useRef<HTMLInputElement>(null)
   const display = search.text.length > 0 || !value ? search.text : value.address
 
   async function choose(placeId: string) {
@@ -149,6 +151,7 @@ function PlaceField({
   return (
     <div className="relative">
       <input
+        ref={inputRef}
         className={fieldClass}
         value={display}
         placeholder={placeholder}
@@ -164,9 +167,14 @@ function PlaceField({
         }}
       />
       {error ? <span className="text-destructive text-[11px] block mt-0.5">{error}</span> : null}
-      {search.open && search.suggestions.length > 0 ? (
-        <div className="absolute left-0 right-0 z-30 mt-1">
+      {search.open && search.text.trim().length >= 3 && inputRef.current ? (
+        <PlaceMenu anchor={inputRef.current}>
           <ul className="bg-white max-h-48 w-full overflow-auto rounded-lg border border-neutral-200 p-1 shadow-lg">
+            {search.pending ? <li className="px-2.5 py-1.5 text-xs text-neutral-500">Searching places…</li> : null}
+            {search.error ? <li className="px-2.5 py-1.5 text-xs text-red-600">{search.error}</li> : null}
+            {!search.pending && !search.error && search.suggestions.length === 0 ? (
+              <li className="px-2.5 py-1.5 text-xs text-neutral-500">No matching places.</li>
+            ) : null}
             {search.suggestions.map((item) => (
               <li key={item.placeId}>
                 <button
@@ -180,10 +188,32 @@ function PlaceField({
               </li>
             ))}
           </ul>
-          <p className="text-neutral-400 pt-1 text-[9px] text-right">Powered by Google</p>
-        </div>
+          <p className="text-neutral-400 pt-1 text-[9px] text-right">OpenStreetMap</p>
+        </PlaceMenu>
       ) : null}
     </div>
+  )
+}
+
+function PlaceMenu({ anchor, children }: { anchor: HTMLElement; children: ReactNode }) {
+  const [box, setBox] = useState(() => anchor.getBoundingClientRect())
+
+  useLayoutEffect(() => {
+    const update = () => setBox(anchor.getBoundingClientRect())
+    update()
+    window.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    return () => {
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+    }
+  }, [anchor])
+
+  return createPortal(
+    <div className="fixed z-[4000]" style={{ top: box.bottom + 4, left: box.left, width: box.width }}>
+      {children}
+    </div>,
+    document.body,
   )
 }
 

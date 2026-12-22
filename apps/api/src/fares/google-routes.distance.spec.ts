@@ -80,6 +80,30 @@ describe('GoogleRoutesDistanceService', () => {
     });
   });
 
+  it('uses the local OSRM driving distance when a router is configured', async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      json({
+        code: 'Ok',
+        routes: [{ distance: 4523.4, duration: 611.2 }],
+        waypoints: [{ distance: 4 }, { distance: 12 }, { distance: 7 }],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const measured = await new GoogleRoutesDistanceService(
+      {
+        get: (name: string) =>
+          name === 'OSRM_BASE_URL' ? 'http://router.test' : undefined,
+      } as ConfigService,
+      new HaversineDistanceService(),
+    ).estimate(from, to, [via]);
+
+    expect(measured).toEqual({ meters: 4523, seconds: 611, source: 'OSRM' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `http://router.test/route/v1/driving/${from.lng},${from.lat};${via.lng},${via.lat};${to.lng},${to.lat}?overview=false`,
+    );
+  });
+
   it('does not call Google when the routes key is missing', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

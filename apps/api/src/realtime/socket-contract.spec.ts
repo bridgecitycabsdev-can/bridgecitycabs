@@ -27,6 +27,8 @@ describe('socket contract', () => {
       offerResolved: 'offer:resolved',
       tripUpdate: 'trip:update',
       bookingUpdated: 'booking:updated',
+      notificationCreated: 'notification:created',
+      sosTriggered: 'sos:triggered',
     });
   });
 
@@ -62,6 +64,7 @@ describe('socket contract', () => {
         quotedFareCents: 2500,
       },
       offer: null,
+      pendingPayment: null,
     };
     expect(socketPayloads['driver:state'].parse(snapshot)).toEqual(snapshot);
     expect(

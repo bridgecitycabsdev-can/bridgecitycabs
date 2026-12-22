@@ -5,6 +5,7 @@ import { Roles } from '../common/roles.decorator.js';
 import { STAFF_ROLES } from '../common/staff-roles.js';
 import { QuoteBatchDto } from './dto/quote-batch.dto.js';
 import { QuoteFareDto } from './dto/quote-fare.dto.js';
+import { RouteDto } from './dto/route.dto.js';
 import { FaresService } from './fares.service.js';
 
 @Controller('fares')
@@ -20,5 +21,10 @@ export class FaresController {
   @Post('quotes')
   quotes(@CurrentUser() user: AuthUser, @Body() dto: QuoteBatchDto) {
     return this.fares.quotes(dto, user);
+  }
+
+  @Post('route')
+  route(@Body() dto: RouteDto) {
+    return this.fares.route(dto.stops);
   }
 }

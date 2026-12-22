@@ -28,6 +28,11 @@ function loadEnvFile() {
   }
 }
 
+function envInt(key: string, fallback: number) {
+  const value = Number(process.env[key]);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient
@@ -35,7 +40,13 @@ export class PrismaService
 {
   constructor() {
     loadEnvFile();
-    super();
+    // Prisma's 5s default is too tight for multi-step money flows against a distant database.
+    super({
+      transactionOptions: {
+        maxWait: envInt('PRISMA_TX_MAX_WAIT_MS', 5_000),
+        timeout: envInt('PRISMA_TX_TIMEOUT_MS', 15_000),
+      },
+    });
   }
 
   async onModuleInit() {

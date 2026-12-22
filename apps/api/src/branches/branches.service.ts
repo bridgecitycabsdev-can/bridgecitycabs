@@ -47,6 +47,12 @@ export class BranchesService {
     if (user.role !== 'super_admin' && user.role !== 'branch_admin') {
       throw new ForbiddenException();
     }
+    if (
+      user.role !== 'super_admin' &&
+      (dto.gstRateBps !== undefined || dto.commissionBps !== undefined)
+    ) {
+      throw new ForbiddenException('Only a super admin can change tax or commission');
+    }
     await this.findOne(id, user);
     return this.prisma.branch.update({ where: { id }, data: dto });
   }
